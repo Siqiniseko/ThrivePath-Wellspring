@@ -20,6 +20,7 @@ interface AppointmentsPageProps {
   onReschedule: (appointment: Appointment) => void;
   onCancel: (appointmentId: string) => Promise<void>;
   onSendReminder: (appointmentId: string) => Promise<void>;
+  onGiveFeedback: (appointment: Appointment) => void;
 }
 
 export const AppointmentsPage: React.FC<AppointmentsPageProps> = ({
@@ -28,14 +29,15 @@ export const AppointmentsPage: React.FC<AppointmentsPageProps> = ({
   onReschedule,
   onCancel,
   onSendReminder,
+  onGiveFeedback,
 }) => {
   const upcomingAppointments = appointments.filter(
     (a) => a.status === 'booked' || a.status === 'rescheduled'
   );
 
-  const pastAppointments = appointments.filter(
-    (a) => a.status === 'attended' || a.status === 'no_show' || a.status === 'cancelled'
-  );
+  const pastAppointments = appointments
+    .filter((a) => a.status === 'attended' || a.status === 'no_show' || a.status === 'cancelled')
+    .sort((a, b) => b.dateTime.localeCompare(a.dateTime));
 
   return (
     <div className="space-y-8 max-w-4xl mx-auto">
@@ -65,7 +67,7 @@ export const AppointmentsPage: React.FC<AppointmentsPageProps> = ({
       {/* ========================================================= */}
       <div className="space-y-4">
         <h2 className="text-lg font-bold font-heading text-[#172033]">
-          Upcoming appointment
+          Upcoming appointments
         </h2>
 
         {upcomingAppointments.length > 0 ? (
@@ -83,21 +85,22 @@ export const AppointmentsPage: React.FC<AppointmentsPageProps> = ({
                       <span>{apt.formattedDate}</span>
                       <span>·</span>
                       <Clock className="w-4 h-4 text-[#2563EB]" />
-                      <span>{apt.formattedTime || '10:00 - 10:50'}</span>
+                      <span>{apt.formattedTime}</span>
                     </div>
 
                     <h3 className="text-xl font-bold font-heading text-[#172033]">
                       {apt.counsellorName}
                     </h3>
                     <p className="text-xs text-[#64748B]">
-                      {apt.counsellorRole || 'Student Wellness Specialist'} · {apt.modality === 'video' ? 'Video consultation' : 'In-person session'}
+                      {apt.counsellorRole || 'Counsellor'} ·{' '}
+                      {apt.modality === 'video' ? 'Video call' : apt.modality === 'walk_and_talk' ? 'Walk & talk' : 'In person'} · {apt.focusArea}
                     </p>
                   </div>
 
                   {/* Status Badge */}
                   <div className="self-start">
                     <span className="inline-flex items-center px-3 py-1 rounded-full text-xs font-bold uppercase tracking-wider bg-emerald-100 text-[#16A34A] border border-emerald-200">
-                      CONFIRMED
+                      {apt.status === 'rescheduled' ? 'RESCHEDULED' : 'CONFIRMED'}
                     </span>
                   </div>
                 </div>
@@ -129,7 +132,7 @@ export const AppointmentsPage: React.FC<AppointmentsPageProps> = ({
                     onClick={() => onSendReminder(apt.id)}
                     className="ml-auto text-xs text-[#64748B] hover:text-[#173B57] transition-colors font-medium underline"
                   >
-                    Send SMS reminder
+                    {apt.reminderStatus?.dayPriorSent ? 'Reminder sent ✓ · send again' : 'Send me a reminder'}
                   </button>
                 </div>
               </div>
@@ -184,6 +187,15 @@ export const AppointmentsPage: React.FC<AppointmentsPageProps> = ({
                   <div className="text-xs text-[#64748B]">
                     {apt.formattedDate} · {apt.focusArea || 'General check-in'}
                   </div>
+                  {apt.followUpRecommended && (
+                    <div className="text-xs text-blue-800">Follow-up: {apt.followUpRecommended}</div>
+                  )}
+                  {apt.rating && (
+                    <div className="text-xs text-[#64748B]">
+                      Your rating: {'★'.repeat(apt.rating)}{'☆'.repeat(5 - apt.rating)}
+                      {apt.feedback ? ` · "${apt.feedback}"` : ''}
+                    </div>
+                  )}
                 </div>
 
                 <div className="flex items-center gap-3">
@@ -203,10 +215,14 @@ export const AppointmentsPage: React.FC<AppointmentsPageProps> = ({
                     </span>
                   )}
 
-                  {apt.followUpRecommended && (
-                    <span className="text-xs font-semibold text-blue-700 bg-blue-50 px-2 py-0.5 rounded">
-                      Follow-up recommended
-                    </span>
+                  {apt.status === 'attended' && !apt.rating && (
+                    <button
+                      type="button"
+                      onClick={() => onGiveFeedback(apt)}
+                      className="text-xs font-semibold text-white bg-[#2563EB] hover:bg-blue-700 px-3 py-1.5 rounded-lg"
+                    >
+                      Give feedback
+                    </button>
                   )}
                 </div>
               </div>

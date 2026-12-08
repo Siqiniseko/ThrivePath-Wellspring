@@ -19,6 +19,7 @@ export interface UserAccount {
   approved: boolean; // Counsellors must be approved by admin
   createdAt: string;
   notes?: string;
+  studentNumber?: string;
 }
 
 export interface StudentProfile {
@@ -37,11 +38,15 @@ export interface StudentProfile {
     phone: string;
   };
   registeredAt: string;
-  screeningStatus: 'pending' | 'completed' | 'rescreening_due';
-  registrationProgressPercent: number; // e.g. 85% as shown in picture
-  pulseScore?: number;                // e.g. 72 as shown in picture
-  primaryIndicator?: string;          // e.g. "Academic load"
-  averageSleepHours?: number;         // e.g. 6
+  /** Registration is never blocked by the screening (research requirement). */
+  registrationStatus: 'in_progress' | 'completed';
+  screeningStatus: 'pending' | 'completed' | 'skipped' | 'rescreening_due';
+  registrationProgressPercent: number;
+  consent?: { screeningConsent: boolean; consentedAt?: string };
+  latestStressBand?: StressBand;
+  pulseScore?: number; // latest stress index 0-100
+  primaryIndicator?: string;
+  averageSleepHours?: number;
 }
 
 export interface DatasetScreeningInput {
@@ -66,10 +71,22 @@ export interface ScreeningRecord {
   timestamp: string;
   termWeek: number; // 1 - 12
   input: DatasetScreeningInput;
-  rawScore: number;
-  pulseScore: number; // 0 - 100 scale
+  /** 0 - 100 stress index derived from class probabilities (0 = Low, 50 = Medium, 100 = High) */
+  pulseScore: number;
   stressBand: StressBand;
   primaryIndicator: string;
+  probabilities?: { Low: number; Moderate: number; High: number };
+  confidence?: number;
+  modelVersion?: string;
+  contributingFactors?: {
+    feature: string;
+    name: string;
+    impact: 'elevating' | 'protective';
+    contribution: number;
+    description: string;
+  }[];
+  /** Set when the optional free text mentions possible self-harm: crisis support is shown first. */
+  safetyFlag?: boolean;
   aiAnalysis: {
     clinicalSummary: string;
     identifiedTriggers: string[];
@@ -109,6 +126,11 @@ export interface Appointment {
   rescheduledToDate?: string;
   rating?: number; // 1 - 5
   feedback?: string;
+  feedbackAt?: string;
+  followUpOf?: string;
+  rescreeningRequested?: boolean;
+  attendanceRecordedAt?: string;
+  createdAt?: string;
 }
 
 export interface SupportResource {
@@ -123,9 +145,11 @@ export interface SupportResource {
 }
 
 export interface UniversityAnalytics {
-  totalEnrolled: number;
+  generatedAt: string;
+  totalStudents: number;
   totalScreened: number;
   screeningRatePercent: number;
+  totalScreenings: number;
   stressBandDistribution: {
     lowCount: number;
     lowPercent: number;
@@ -136,30 +160,38 @@ export interface UniversityAnalytics {
   };
   appointmentMetrics: {
     totalBooked: number;
+    upcomingCount: number;
     attendedCount: number;
     attendedPercent: number;
     noShowCount: number;
     noShowPercent: number;
     cancelledCount: number;
-    avgWaitDays: number;
+    followUpsScheduled: number;
   };
   reScreeningMetrics: {
-    completedFollowUps: number;
-    avgStressReductionPercent: number;
+    studentsReScreened: number;
+    improvedCount: number;
     improvedOutcomePercent: number;
+    avgStressIndexChange: number;
   };
-  averageSatisfactionRating: number;
+  averageSatisfactionRating: number | null;
+  feedbackCount: number;
   weeklyTrend: {
     week: string;
-    termWeek: number;
-    avgStressScore: number;
+    weekStart: string;
+    /** null when fewer than 3 screenings that week (privacy) */
+    avgStressScore: number | null;
     screeningsCount: number;
     counsellingSessionsCount: number;
   }[];
   facultyBreakdown: {
     faculty: string;
     totalStudents: number;
-    highStressPercent: number;
-    avgScore: number;
+    screenedStudents: number;
+    highStressPercent: number | null;
+    avgScore: number | null;
+    suppressed: boolean;
   }[];
+  counsellorCount: number;
+  pendingCounsellorCount: number;
 }

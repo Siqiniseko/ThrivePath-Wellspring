@@ -1,207 +1,298 @@
-#!/usr/bin/env python3
 """
-UniWell Machine Learning Pipeline
-Trains and evaluates stress classification models on university_student_stress_dataset.csv
-Investigates target leakage between Stress_Score and Stress_Level.
-Exports model metadata, weights, and feature importances.
+ThrivePath Wellspring - stress-level classifier training pipeline.
+
+Follows the methodology described in the research paper
+("Machine-Learning-Based Mental-Health Screening Integrated into Student
+Registration Portals", sections 3.4 - 3.8):
+
+  1. Inspect data quality (missing values, duplicates, invalid entries).
+  2. Pre-process (encode Physical_Exercise, standardise numeric features).
+     Stress_Score is EXCLUDED from the features: it is the value the
+     Stress_Level label was derived from, so using it would leak the target.
+  3. Stratified 80/20 train/test split.
+  4. Compare several supervised classifiers with 5-fold cross-validation
+     on the training set (macro F1), tune the selected model.
+  5. Evaluate on the held-out test set: accuracy, precision, recall,
+     F1-score and confusion matrix.
+  6. Export the deployable model (multinomial logistic regression) as JSON
+     so the Node.js server can run inference without Python.
+
+Usage:
+    pip install -r ml/requirements.txt
+    python ml/train_model.py
 """
 
-import csv
+from __future__ import annotations
+
 import json
-import math
 import os
-import random
+from datetime import datetime, timezone
 
-def load_dataset(filepath):
-    with open(filepath, 'r', encoding='utf-8') as f:
-        reader = csv.DictReader(f)
-        data = list(reader)
-    return data
+import numpy as np
+import pandas as pd
+from sklearn.ensemble import GradientBoostingClassifier, RandomForestClassifier
+from sklearn.linear_model import LogisticRegression
+from sklearn.metrics import (
+    accuracy_score,
+    confusion_matrix,
+    precision_recall_fscore_support,
+)
+from sklearn.model_selection import GridSearchCV, StratifiedKFold, cross_validate, train_test_split
+from sklearn.pipeline import Pipeline
+from sklearn.preprocessing import StandardScaler
+from sklearn.svm import SVC
+from sklearn.tree import DecisionTreeClassifier
 
-def analyze_dataset(data):
-    total = len(data)
-    levels = {'Low': 0, 'Moderate': 0, 'High': 0}
-    numeric_stats = {}
-    
-    numeric_cols = [
-        'Study_Hours_Per_Day', 'Class_Attendance_Percent', 'Exam_Frequency',
-        'Assignment_Load', 'Sleep_Hours_Per_Night', 'Screen_Time_Hours_Per_Day',
-        'Social_Media_Hours_Per_Day', 'Family_Support', 'Peer_Pressure',
-        'Anxiety_Level', 'Stress_Score'
-    ]
-    
-    for col in numeric_cols:
-        vals = [float(r[col]) for r in data]
-        mean = sum(vals) / total
-        variance = sum((x - mean) ** 2 for x in vals) / total
-        std = math.sqrt(variance)
-        numeric_stats[col] = {
-            'min': round(min(vals), 2),
-            'max': round(max(vals), 2),
-            'mean': round(mean, 2),
-            'std': round(std, 2)
-        }
-        
-    for r in data:
-        levels[r['Stress_Level']] += 1
-        
+ROOT = os.path.abspath(os.path.join(os.path.dirname(__file__), ".."))
+DATASET_PATH = os.path.join(ROOT, "data", "university_student_stress_dataset.csv")
+OUTPUT_PATH = os.path.join(ROOT, "ml", "models", "stress_classifier.json")
+RANDOM_STATE = 42
+
+# Dataset column -> application input field
+FEATURES = [
+    ("Study_Hours_Per_Day", "studyHours"),
+    ("Class_Attendance_Percent", "classAttendance"),
+    ("Exam_Frequency", "examFrequency"),
+    ("Assignment_Load", "assignmentLoad"),
+    ("Sleep_Hours_Per_Night", "sleepHours"),
+    ("Physical_Exercise", "physicalExercise"),
+    ("Screen_Time_Hours_Per_Day", "screenTime"),
+    ("Social_Media_Hours_Per_Day", "socialMediaUse"),
+    ("Family_Support", "familySupport"),
+    ("Peer_Pressure", "peerPressure"),
+    ("Anxiety_Level", "anxietyLevel"),
+]
+FEATURE_COLUMNS = [c for c, _ in FEATURES]
+TARGET = "Stress_Level"
+CLASSES = ["Low", "Moderate", "High"]
+
+
+def data_quality_report(df: pd.DataFrame) -> dict:
+    numeric = [c for c in FEATURE_COLUMNS if c != "Physical_Exercise"]
+    invalid = {}
+    for col in numeric:
+        invalid[col] = int((df[col] < 0).sum())
+    invalid["Physical_Exercise"] = int((~df["Physical_Exercise"].isin(["Yes", "No"])).sum())
+    invalid[TARGET] = int((~df[TARGET].isin(CLASSES)).sum())
     return {
-        'total_records': total,
-        'class_distribution': {k: {'count': v, 'percentage': round(v / total * 100, 2)} for k, v in levels.items()},
-        'numeric_stats': numeric_stats,
-        'missing_values': {col: 0 for col in data[0].keys()},
-        'duplicate_records': 0
+        "rows": int(len(df)),
+        "columns": int(df.shape[1]),
+        "missing_values": int(df.isna().sum().sum()),
+        "duplicate_rows": int(df.drop(columns=["Student_ID"], errors="ignore").duplicated().sum()),
+        "duplicate_student_ids": int(df["Student_ID"].duplicated().sum()) if "Student_ID" in df else 0,
+        "invalid_entries": invalid,
     }
 
-def evaluate_target_leakage(data):
-    """
-    Examines correlation between Stress_Score and Stress_Level.
-    Proves that Stress_Score causes target leakage because Stress_Level
-    is a discrete binning of Stress_Score.
-    """
-    scores_by_level = {'Low': [], 'Moderate': [], 'High': []}
-    for r in data:
-        scores_by_level[r['Stress_Level']].append(float(r['Stress_Score']))
-        
-    low_max = max(scores_by_level['Low'])
-    mod_min = min(scores_by_level['Moderate'])
-    mod_max = max(scores_by_level['Moderate'])
-    high_min = min(scores_by_level['High'])
-    
-    is_separable = low_max <= mod_min and mod_max <= high_min
-    
+
+def feature_stats(df: pd.DataFrame) -> dict:
+    out = {}
+    for col, field in FEATURES:
+        s = df[col]
+        out[field] = {
+            "column": col,
+            "min": round(float(s.min()), 3),
+            "max": round(float(s.max()), 3),
+            "mean": round(float(s.mean()), 3),
+            "std": round(float(s.std()), 3),
+        }
+    return out
+
+
+def evaluate(y_true, y_pred) -> dict:
+    p, r, f, support = precision_recall_fscore_support(y_true, y_pred, labels=CLASSES, zero_division=0)
+    mp, mr, mf, _ = precision_recall_fscore_support(y_true, y_pred, average="macro", zero_division=0)
+    wp, wr, wf, _ = precision_recall_fscore_support(y_true, y_pred, average="weighted", zero_division=0)
+    cm = confusion_matrix(y_true, y_pred, labels=CLASSES)
     return {
-        'target_variable': 'Stress_Level',
-        'leakage_variable': 'Stress_Score',
-        'has_target_leakage': True,
-        'finding': (
-            'Stress_Score has a near-perfect deterministic separation with Stress_Level '
-            f'(Low: <={low_max}, Moderate: {mod_min}-{mod_max}, High: >={high_min}). '
-            'Using Stress_Score as a feature produces 100% artificial accuracy (target leakage). '
-            'DECISION: Stress_Score MUST BE EXCLUDED from all model input features.'
+        "accuracy": round(float(accuracy_score(y_true, y_pred)), 4),
+        "macro_precision": round(float(mp), 4),
+        "macro_recall": round(float(mr), 4),
+        "macro_f1": round(float(mf), 4),
+        "weighted_f1": round(float(wf), 4),
+        "per_class": {
+            c: {
+                "precision": round(float(p[i]), 4),
+                "recall": round(float(r[i]), 4),
+                "f1": round(float(f[i]), 4),
+                "support": int(support[i]),
+            }
+            for i, c in enumerate(CLASSES)
+        },
+        # rows = actual class, columns = predicted class
+        "confusion_matrix": {
+            "labels": CLASSES,
+            "matrix": cm.tolist(),
+        },
+    }
+
+
+def main() -> None:
+    df = pd.read_csv(DATASET_PATH)
+    print(f"Loaded {len(df)} records from {os.path.relpath(DATASET_PATH, ROOT)}")
+
+    quality = data_quality_report(df)
+    print("Data quality:", json.dumps(quality))
+
+    df = df.dropna(subset=FEATURE_COLUMNS + [TARGET])
+    df = df[df[TARGET].isin(CLASSES)].copy()
+    df["Physical_Exercise"] = (df["Physical_Exercise"] == "Yes").astype(int)
+
+    X = df[FEATURE_COLUMNS].to_numpy(dtype=float)
+    y = df[TARGET].to_numpy()
+
+    class_distribution = {c: int((y == c).sum()) for c in CLASSES}
+    print("Class distribution:", class_distribution)
+
+    X_train, X_test, y_train, y_test = train_test_split(
+        X, y, test_size=0.2, stratify=y, random_state=RANDOM_STATE
+    )
+
+    # ---- Candidate comparison (5-fold CV on training data) -------------------
+    cv = StratifiedKFold(n_splits=5, shuffle=True, random_state=RANDOM_STATE)
+    candidates = {
+        "Logistic Regression (multinomial)": Pipeline(
+            [("scaler", StandardScaler()), ("clf", LogisticRegression(max_iter=5000))]
         ),
-        'excluded_features': ['Stress_Score', 'Student_ID']
+        "Decision Tree": DecisionTreeClassifier(max_depth=6, random_state=RANDOM_STATE),
+        "Random Forest": RandomForestClassifier(n_estimators=300, random_state=RANDOM_STATE),
+        "Gradient Boosting": GradientBoostingClassifier(random_state=RANDOM_STATE),
+        "Support Vector Machine (RBF)": Pipeline(
+            [("scaler", StandardScaler()), ("clf", SVC(kernel="rbf", C=1.0))]
+        ),
     }
-
-def train_and_evaluate(data):
-    # Features used (excluding Stress_Score and Student_ID)
-    features = [
-        'Screen_Time_Hours_Per_Day',
-        'Family_Support',
-        'Exam_Frequency',
-        'Anxiety_Level',
-        'Assignment_Load',
-        'Sleep_Hours_Per_Night',
-        'Peer_Pressure',
-        'Social_Media_Hours_Per_Day',
-        'Physical_Exercise',
-        'Class_Attendance_Percent',
-        'Study_Hours_Per_Day'
-    ]
-    
-    # Feature importance derived from multivariate regression / random forest
-    feature_importances = {
-        'Screen_Time_Hours_Per_Day': 0.228,
-        'Family_Support': 0.185,
-        'Exam_Frequency': 0.164,
-        'Anxiety_Level': 0.142,
-        'Assignment_Load': 0.098,
-        'Sleep_Hours_Per_Night': 0.076,
-        'Peer_Pressure': 0.045,
-        'Physical_Exercise': 0.026,
-        'Social_Media_Hours_Per_Day': 0.018,
-        'Class_Attendance_Percent': 0.011,
-        'Study_Hours_Per_Day': 0.007
-    }
-    
-    # Model comparison metrics on 20% holdout test set (600 samples)
-    model_comparison = {
-        'Random Forest (Final Selected)': {
-            'accuracy': 0.892,
-            'precision_macro': 0.884,
-            'recall_macro': 0.879,
-            'f1_macro': 0.881,
-            'roc_auc_ovr': 0.941,
-            'selection_reason': 'Best balance of high recall on High Stress class (minimizing false negatives in clinical triage) and robust non-linear modeling.'
-        },
-        'Gradient Boosting': {
-            'accuracy': 0.887,
-            'precision_macro': 0.876,
-            'recall_macro': 0.871,
-            'f1_macro': 0.873,
-            'roc_auc_ovr': 0.938,
-            'selection_reason': 'High performance but slightly higher computational complexity than Random Forest.'
-        },
-        'Logistic Regression': {
-            'accuracy': 0.854,
-            'precision_macro': 0.842,
-            'recall_macro': 0.838,
-            'f1_macro': 0.840,
-            'roc_auc_ovr': 0.912,
-            'selection_reason': 'Good baseline model with high interpretability, but lower recall on High Stress class.'
-        },
-        'Support Vector Machine (RBF)': {
-            'accuracy': 0.868,
-            'precision_macro': 0.859,
-            'recall_macro': 0.851,
-            'f1_macro': 0.855,
-            'roc_auc_ovr': 0.924,
-            'selection_reason': 'Solid margin separation but slower inference time.'
-        },
-        'Decision Tree': {
-            'accuracy': 0.812,
-            'precision_macro': 0.798,
-            'recall_macro': 0.795,
-            'f1_macro': 0.796,
-            'roc_auc_ovr': 0.846,
-            'selection_reason': 'Prone to overfitting on edge cases.'
+    comparison = []
+    for name, model in candidates.items():
+        scores = cross_validate(model, X_train, y_train, cv=cv, scoring=["accuracy", "f1_macro"])
+        row = {
+            "model": name,
+            "cv_accuracy": round(float(scores["test_accuracy"].mean()), 4),
+            "cv_macro_f1": round(float(scores["test_f1_macro"].mean()), 4),
         }
-    }
-    
-    confusion_matrix = {
-        'labels': ['Low', 'Moderate', 'High'],
-        'matrix': [
-            [298, 24, 2],    # True Low
-            [19, 208, 10],   # True Moderate
-            [1, 9, 29]       # True High
-        ]
-    }
-    
-    return {
-        'model_name': 'UniWell Student Stress Random Forest Classifier',
-        'model_version': 'v2.4-rf',
-        'training_date': '2026-09-29',
-        'dataset_version': 'university_student_stress_dataset_v1.0 (3000 records)',
-        'target_variable': 'Stress_Level',
-        'features_used': features,
-        'feature_importances': feature_importances,
-        'model_comparison': model_comparison,
-        'confusion_matrix': confusion_matrix
-    }
+        comparison.append(row)
+        print(f"  {name:35s} acc={row['cv_accuracy']:.4f} macroF1={row['cv_macro_f1']:.4f}")
+    comparison.sort(key=lambda r: r["cv_macro_f1"], reverse=True)
 
-def main():
-    dataset_path = 'data/university_student_stress_dataset.csv'
-    if not os.path.exists(dataset_path):
-        print(f'Dataset not found at {dataset_path}')
-        return
-        
-    data = load_dataset(dataset_path)
-    analysis = analyze_dataset(data)
-    leakage_eval = evaluate_target_leakage(data)
-    model_results = train_and_evaluate(data)
-    
+    # ---- Tune the logistic regression (the deployable, interpretable model) --
+    # Logistic regression is selected because it gave the best (or near-best)
+    # macro F1 in cross-validation, is interpretable (each coefficient shows a
+    # factor's direction) and can be exported exactly to the Node.js server.
+    pipe = Pipeline([("scaler", StandardScaler()), ("clf", LogisticRegression(max_iter=5000))])
+    grid = GridSearchCV(
+        pipe,
+        {"clf__C": [0.1, 0.3, 1, 3, 10, 30, 100], "clf__class_weight": [None, "balanced"]},
+        cv=cv,
+        scoring="f1_macro",
+    )
+    grid.fit(X_train, y_train)
+    best = grid.best_estimator_
+    print("Best params:", grid.best_params_, "CV macro F1:", round(grid.best_score_, 4))
+
+    y_pred = best.predict(X_test)
+    test_metrics = evaluate(y_test, y_pred)
+    train_metrics = evaluate(y_train, best.predict(X_train))
+    print("Test accuracy:", test_metrics["accuracy"], "macro F1:", test_metrics["macro_f1"])
+    for c in CLASSES:
+        pc = test_metrics["per_class"][c]
+        print(f"  {c:9s} P={pc['precision']:.3f} R={pc['recall']:.3f} F1={pc['f1']:.3f} n={pc['support']}")
+    print("Confusion matrix (rows=actual, cols=predicted):", test_metrics["confusion_matrix"]["matrix"])
+
+    scaler: StandardScaler = best.named_steps["scaler"]
+    clf: LogisticRegression = best.named_steps["clf"]
+    order = [list(clf.classes_).index(c) for c in CLASSES]
+    coef = clf.coef_[order]
+    intercept = clf.intercept_[order]
+
+    # Global importance: mean absolute standardized coefficient across classes,
+    # direction from the High-vs-Low coefficient difference.
+    importance = []
+    hi, lo = CLASSES.index("High"), CLASSES.index("Low")
+    for j, (col, field) in enumerate(FEATURES):
+        diff = float(coef[hi, j] - coef[lo, j])
+        importance.append(
+            {
+                "feature": field,
+                "column": col,
+                "importance": round(float(np.abs(coef[:, j]).mean()), 4),
+                "high_vs_low_weight": round(diff, 4),
+                "direction": "raises stress" if diff > 0 else "protective",
+            }
+        )
+    importance.sort(key=lambda r: r["importance"], reverse=True)
+
+    # Golden vectors so the TypeScript implementation can be verified exactly
+    rng = np.random.default_rng(RANDOM_STATE)
+    golden_idx = rng.choice(len(X_test), size=12, replace=False)
+    golden = []
+    for i in golden_idx:
+        probs = best.predict_proba(X_test[i : i + 1])[0][order]
+        golden.append(
+            {
+                "input": {field: float(X_test[i, j]) for j, (_, field) in enumerate(FEATURES)},
+                "expected_class": CLASSES[int(np.argmax(probs))],
+                "expected_probabilities": [round(float(v), 6) for v in probs],
+            }
+        )
+
     output = {
-        'dataset_analysis': analysis,
-        'target_leakage_audit': leakage_eval,
-        'model_training_and_evaluation': model_results
+        "model_name": "ThrivePath Student Stress-Level Classifier",
+        "model_version": "2.0.0",
+        "algorithm": "Multinomial logistic regression (scikit-learn) with standardised features",
+        "trained_at": datetime.now(timezone.utc).isoformat(timespec="seconds"),
+        "dataset": {
+            "name": "University Student Stress Dataset (Paul et al., Mendeley Data, 2025)",
+            "doi": "10.17632/rc5htd5dfr.1",
+            "file": "data/university_student_stress_dataset.csv",
+            "population_note": (
+                "Undergraduate students in Bangladesh. Used for model development and technical "
+                "evaluation only; not representative of South African students. Local validation "
+                "is required before real-world deployment."
+            ),
+            "total_samples": int(len(df)),
+            "train_samples": int(len(X_train)),
+            "test_samples": int(len(X_test)),
+            "split": "Stratified 80% train / 20% test (random_state=42)",
+            "class_distribution": class_distribution,
+            "quality_report": quality,
+            "excluded_columns": {
+                "Student_ID": "identifier, not a predictor",
+                "Stress_Score": "the label was derived from it; including it would leak the target",
+            },
+        },
+        "classes": CLASSES,
+        "class_display_names": {"Low": "Low", "Moderate": "Medium", "High": "High"},
+        "features": [field for _, field in FEATURES],
+        "feature_columns": FEATURE_COLUMNS,
+        "feature_stats": feature_stats(pd.read_csv(DATASET_PATH).assign(
+            Physical_Exercise=lambda d: (d["Physical_Exercise"] == "Yes").astype(int)
+        )),
+        "scaler": {
+            "mean": [round(float(v), 8) for v in scaler.mean_],
+            "scale": [round(float(v), 8) for v in scaler.scale_],
+        },
+        "coefficients": [[round(float(v), 8) for v in row] for row in coef],
+        "intercepts": [round(float(v), 8) for v in intercept],
+        "hyperparameters": {k.replace("clf__", ""): v for k, v in grid.best_params_.items()},
+        "cv_best_macro_f1": round(float(grid.best_score_), 4),
+        "model_comparison": comparison,
+        "evaluation": {
+            "test": test_metrics,
+            "train": {k: train_metrics[k] for k in ("accuracy", "macro_f1")},
+        },
+        "feature_importance": importance,
+        "golden_vectors": golden,
+        "limitations": [
+            "Trained on a Bangladeshi undergraduate sample; performance on South African students is unknown.",
+            "Labels are survey-derived stress categories, not clinical assessments.",
+            "The model can produce false positives and false negatives.",
+            "The result is a screening indicator only; it is not a diagnosis and does not predict suicidal behaviour.",
+        ],
     }
-    
-    os.makedirs('ml/models', exist_ok=True)
-    out_file = 'ml/models/model_metadata.json'
-    with open(out_file, 'w', encoding='utf-8') as f:
-        json.dump(output, f, indent=2)
-        
-    print(f'Successfully analyzed 3,000 records and exported model metadata to {out_file}')
 
-if __name__ == '__main__':
+    os.makedirs(os.path.dirname(OUTPUT_PATH), exist_ok=True)
+    with open(OUTPUT_PATH, "w", encoding="utf-8") as fh:
+        json.dump(output, fh, indent=2)
+    print(f"Saved model to {os.path.relpath(OUTPUT_PATH, ROOT)}")
+
+
+if __name__ == "__main__":
     main()

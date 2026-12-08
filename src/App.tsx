@@ -1,4 +1,5 @@
-import React, { useState, useEffect } from 'react';
+import React, { useState, useEffect, useCallback } from 'react';
+import { Loader2, ArrowLeft } from 'lucide-react';
 import type {
   UserRole,
   UserAccount,
@@ -6,32 +7,40 @@ import type {
   ScreeningRecord,
   DatasetScreeningInput,
   Appointment,
-  SupportResource,
   UniversityAnalytics,
-  AppointmentStatus,
-  AppointmentModality,
 } from './types/index.ts';
 import {
+  fetchConfig,
   fetchCurrentSession,
-  loginUser,
-  registerUser,
-  switchDemoPersona,
-  fetchCounsellors,
-  approveCounsellor,
-  rejectCounsellor,
+  getToken,
+  setUnauthorizedHandler,
+  loginDemo,
+  logoutUser,
   fetchStudent,
+  updateStudentProfile,
+  completeRegistration,
   fetchScreenings,
   submitDatasetScreening,
+  fetchCounsellors,
   fetchAppointments,
   bookAppointment,
-  updateAppointment,
+  rescheduleAppointment,
+  cancelAppointment,
+  recordAttendance,
+  saveSessionNotes,
+  scheduleFollowUp,
+  submitAppointmentFeedback,
   sendAppointmentReminder,
-  fetchResources,
   fetchAnalytics,
+  fetchAdminCounsellors,
+  approveCounsellor,
+  rejectCounsellor,
   resetDemo,
+  type AppConfig,
+  type SessionPayload,
 } from './lib/api.ts';
+import { useToast } from './components/ToastNotification.tsx';
 
-// Core Views
 import { PublicLandingPage } from './components/PublicLandingPage.tsx';
 import { Navigation } from './components/Navigation.tsx';
 import { Header } from './components/Header.tsx';
@@ -44,631 +53,719 @@ import { AdminOverviewDashboard } from './components/AdminOverviewDashboard.tsx'
 import { DatasetDashboardView } from './components/DatasetDashboardView.tsx';
 import { StudentRegistrationView } from './components/StudentRegistrationView.tsx';
 
-// Modals
 import { AuthModal } from './components/AuthModal.tsx';
 import { WellbeingScreeningModal } from './components/WellbeingScreeningModal.tsx';
 import { CounsellingBookingModal } from './components/CounsellingBookingModal.tsx';
 import { RescheduleModal } from './components/RescheduleModal.tsx';
+import { FeedbackModal } from './components/FeedbackModal.tsx';
 import { BreathingModal } from './components/BreathingModal.tsx';
 import { CognitiveReframeModal } from './components/CognitiveReframeModal.tsx';
 import { CrisisModal } from './components/CrisisModal.tsx';
-import { SettingsModal } from './components/SettingsModal.tsx';
 import { HelpModal } from './components/HelpModal.tsx';
 import { PrivacyAndClinicalSafetyModal } from './components/PrivacyAndClinicalSafetyModal.tsx';
 import { MLTransparencyModal } from './components/MLTransparencyModal.tsx';
 import { ClinicalSafetyTestSuiteModal } from './components/ClinicalSafetyTestSuiteModal.tsx';
 import { DemoController } from './components/DemoController.tsx';
-import { UniWellLogo } from './components/UniWellLogo.tsx';
-import { useToast } from './components/ToastNotification.tsx';
 
-import { Loader2, Menu } from 'lucide-react';
+type ViewMode = 'landing' | 'portal' | 'public_evidence';
+type DemoRole = 'student' | 'counsellor' | 'admin';
+
+const BAND_STYLE: Record<string, { label: string; cls: string; text: string }> = {
+  low: {
+    label: 'Low',
+    cls: 'bg-emerald-100 text-[#15803D]',
+    text: 'Your answers show a low level of stress indicators. Self-help resources are available whenever you want them.',
+  },
+  moderate: {
+    label: 'Medium',
+    cls: 'bg-amber-100 text-[#B45309]',
+    text: 'Your answers show a medium level of stress indicators. Self-help resources or a conversation with a counsellor may help.',
+  },
+  high: {
+    label: 'High',
+    cls: 'bg-rose-100 text-[#B91C1C]',
+    text: 'Your answers show a high level of stress indicators. We recommend speaking with a university counsellor. This is a screening result, not a diagnosis.',
+  },
+  neutral: { label: 'Pending', cls: 'bg-slate-100 text-slate-600', text: 'No result available.' },
+};
 
 export default function App() {
   const { showToast } = useToast();
-  // Navigation State
-  const [viewMode, setViewMode] = useState<'landing' | 'portal'>('landing');
-  const [currentRole, setCurrentRole] = useState<UserRole>('student');
-  const [activeTab, setActiveTab] = useState<string>('dashboard');
 
-  // Backend Data State
+  const [config, setConfig] = useState<AppConfig | null>(null);
+  const [viewMode, setViewMode] = useState<ViewMode>('landing');
+  const [activeTab, setActiveTab] = useState('dashboard');
+  const [isBooting, setIsBooting] = useState(true);
+  const [isLoading, setIsLoading] = useState(false);
+
   const [currentUser, setCurrentUser] = useState<UserAccount | null>(null);
   const [student, setStudent] = useState<StudentProfile | null>(null);
   const [screenings, setScreenings] = useState<ScreeningRecord[]>([]);
   const [appointments, setAppointments] = useState<Appointment[]>([]);
   const [counsellors, setCounsellors] = useState<UserAccount[]>([]);
-  const [resources, setResources] = useState<SupportResource[]>([]);
   const [analytics, setAnalytics] = useState<UniversityAnalytics | null>(null);
-  const [isLoading, setIsLoading] = useState<boolean>(true);
 
-  // Modals State
+  // Modals
   const [isAuthModalOpen, setIsAuthModalOpen] = useState(false);
   const [authInitialTab, setAuthInitialTab] = useState<'login' | 'register'>('login');
   const [isScreeningModalOpen, setIsScreeningModalOpen] = useState(false);
   const [isBookingModalOpen, setIsBookingModalOpen] = useState(false);
+  const [scheduleTarget, setScheduleTarget] = useState<{ apt: Appointment; mode: 'reschedule' | 'follow_up' } | null>(null);
+  const [feedbackTarget, setFeedbackTarget] = useState<Appointment | null>(null);
   const [isBreathingModalOpen, setIsBreathingModalOpen] = useState(false);
   const [isReframeModalOpen, setIsReframeModalOpen] = useState(false);
   const [isCrisisModalOpen, setIsCrisisModalOpen] = useState(false);
-  const [isSettingsModalOpen, setIsSettingsModalOpen] = useState(false);
   const [isHelpModalOpen, setIsHelpModalOpen] = useState(false);
   const [isPrivacyModalOpen, setIsPrivacyModalOpen] = useState(false);
   const [isMLModalOpen, setIsMLModalOpen] = useState(false);
   const [isSafetyTestsModalOpen, setIsSafetyTestsModalOpen] = useState(false);
-  const [rescheduleTarget, setRescheduleTarget] = useState<Appointment | null>(null);
 
-  // Load all persistent data from backend
-  const loadData = async () => {
-    try {
-      setIsLoading(true);
-      const [sess, stu, scr, apt, cns, res, ana] = await Promise.all([
-        fetchCurrentSession().catch(() => ({
-          user: {
-            id: 'usr_student_01',
-            email: 'siqinisekonqobile@gmail.com',
-            fullName: 'Siqiniseko Nqobile',
-            role: 'student' as const,
-            approved: true,
-            createdAt: new Date().toISOString(),
-          },
-          isSuperAdmin: false,
-        })),
-        fetchStudent().catch(() => null),
-        fetchScreenings().catch(() => []),
-        fetchAppointments().catch(() => []),
-        fetchCounsellors().catch(() => []),
-        fetchResources().catch(() => []),
-        fetchAnalytics().catch(() => null),
-      ]);
+  const currentRole: UserRole = currentUser?.role ?? 'student';
 
-      if (sess?.user) {
-        setCurrentUser(sess.user);
-      }
-      setStudent(stu);
-      setScreenings(scr);
-      setAppointments(apt);
-      setCounsellors(cns);
-      setResources(res);
-      setAnalytics(ana);
-    } catch (err) {
-      console.error('Failed to load application data:', err);
-    } finally {
-      setIsLoading(false);
-    }
-  };
-
-  useEffect(() => {
-    loadData();
+  const clearSessionState = useCallback(() => {
+    setCurrentUser(null);
+    setStudent(null);
+    setScreenings([]);
+    setAppointments([]);
+    setCounsellors([]);
+    setAnalytics(null);
   }, []);
 
-  // Auth Handlers
-  const handleLogin = async (email: string): Promise<UserAccount> => {
-    const user = await loginUser(email);
-    setCurrentUser(user);
-    if (user.role === 'counsellor') {
-      setCurrentRole('counsellor');
-      setActiveTab('appointments');
-    } else if (user.role === 'admin') {
-      setCurrentRole('admin');
-      setActiveTab('dashboard');
-    } else {
-      setCurrentRole('student');
-      setActiveTab('dashboard');
-    }
-    setViewMode('portal');
-    await loadData();
-    return user;
-  };
+  const loadData = useCallback(
+    async (user: UserAccount | null = currentUser) => {
+      if (!user) return;
+      setIsLoading(true);
+      try {
+        if (user.role === 'student') {
+          const [s, sc, ap, co] = await Promise.all([fetchStudent(), fetchScreenings(), fetchAppointments(), fetchCounsellors()]);
+          setStudent(s);
+          setScreenings(sc);
+          setAppointments(ap);
+          setCounsellors(co);
+        } else if (user.role === 'counsellor') {
+          const [ap, sc] = await Promise.all([fetchAppointments(), fetchScreenings()]);
+          setAppointments(ap);
+          setScreenings(sc);
+        } else {
+          const [an, co] = await Promise.all([fetchAnalytics(), fetchAdminCounsellors()]);
+          setAnalytics(an);
+          setCounsellors(co);
+        }
+      } catch (err: any) {
+        showToast(err?.message || 'Could not load your data.', 'error');
+      } finally {
+        setIsLoading(false);
+      }
+    },
+    [currentUser, showToast]
+  );
 
-  const handleRegister = async (payload: {
-    email: string;
-    fullName: string;
-    role: 'student' | 'counsellor' | 'admin';
-    title?: string;
-    notes?: string;
-  }) => {
-    const res = await registerUser(payload);
-    setCurrentUser(res.user);
-    setCurrentRole('student');
+  // Boot: config + session restore
+  useEffect(() => {
+    setUnauthorizedHandler(() => {
+      clearSessionState();
+      setViewMode('landing');
+      showToast('Your session has ended. Please sign in again.', 'info');
+    });
+    (async () => {
+      try {
+        setConfig(await fetchConfig());
+      } catch {
+        setConfig({ demoMode: false, googleSignIn: false });
+      }
+      if (getToken()) {
+        try {
+          const { user, student: s } = await fetchCurrentSession();
+          setCurrentUser(user);
+          setStudent(s);
+          setViewMode('portal');
+          await loadData(user);
+        } catch {
+          /* token expired: stay on landing */
+        }
+      }
+      setIsBooting(false);
+    })();
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, []);
+
+  const enterPortal = async (session: Pick<SessionPayload, 'user' | 'student'>, opts?: { newRegistration?: boolean }) => {
+    clearSessionState();
+    setCurrentUser(session.user);
+    setStudent(session.student);
     setActiveTab('dashboard');
     setViewMode('portal');
-    await loadData();
-    return res;
-  };
-
-  const handleSignOut = () => {
-    setCurrentUser(null);
-    setViewMode('landing');
-  };
-
-  // Role switching
-  const handleRoleChange = async (role: UserRole) => {
-    setCurrentRole(role);
-    if (role === 'counsellor') {
-      await switchDemoPersona('counsellor');
-      setActiveTab('dashboard');
-    } else if (role === 'admin') {
-      await switchDemoPersona('admin');
-      setActiveTab('dashboard');
-    } else {
-      await switchDemoPersona('student');
-      setActiveTab('dashboard');
+    setIsAuthModalOpen(false);
+    await loadData(session.user);
+    if (opts?.newRegistration && session.user.role === 'student') {
+      // Registration continues straight into the (optional) well-being screening.
+      setIsScreeningModalOpen(true);
     }
-    await loadData();
   };
 
-  // Screening Submission with 3,000-record dataset ML model
+  const handleSignOut = async () => {
+    try {
+      await logoutUser();
+    } catch {
+      /* ignore */
+    }
+    clearSessionState();
+    setViewMode('landing');
+    showToast('You have signed out.', 'info');
+  };
+
+  const handleRoleChange = async (role: DemoRole | UserRole) => {
+    const r: DemoRole = role === 'dean' ? 'admin' : (role as DemoRole);
+    if (!config?.demoMode) return;
+    try {
+      const session = await loginDemo(r);
+      await enterPortal(session);
+      showToast(`Signed in as demo ${r}.`, 'success');
+    } catch (err: any) {
+      showToast(err?.message || 'Could not switch role.', 'error');
+    }
+  };
+
+  const handleResetDemo = async () => {
+    try {
+      await resetDemo();
+      await loadData();
+      showToast('Demo data has been reset.', 'success');
+    } catch (err: any) {
+      showToast(err?.message || 'Reset failed.', 'error');
+    }
+  };
+
+  // ---------------- student actions
+  const isRegistrationScreening = student?.registrationStatus === 'in_progress';
+
   const handleSubmitScreening = async (input: DatasetScreeningInput): Promise<ScreeningRecord> => {
-    const record = await submitDatasetScreening(input, 8);
-    await loadData();
+    const record = await submitDatasetScreening(input);
+    if (isRegistrationScreening) {
+      try {
+        await completeRegistration(false);
+      } catch {
+        /* registration is never blocked by screening */
+      }
+    }
+    const [s, sc] = await Promise.all([fetchStudent(), fetchScreenings()]);
+    setStudent(s);
+    setScreenings(sc);
     return record;
   };
 
-  // Appointment actions
-  const handleBookAppointment = async (payload: {
-    dateTime: string;
-    modality: AppointmentModality;
-    focusArea: string;
-    intakeNotes?: string;
-    counsellorId?: string;
-    counsellorName?: string;
-    counsellorRole?: string;
-  }) => {
-    await bookAppointment(payload);
-    await loadData();
+  const handleCompleteRegistration = async () => {
+    try {
+      const s = await completeRegistration(true);
+      setStudent(s);
+      showToast('Registration complete. You can take the well-being check at any time.', 'success');
+    } catch (err: any) {
+      showToast(err?.message || 'Could not complete registration.', 'error');
+    }
   };
 
-  const handleReschedule = async (id: string, newDate: string, newTime: string) => {
-    await updateAppointment(id, {
-      formattedDate: newDate,
-      formattedTime: newTime,
-      status: 'rescheduled',
-    });
-    await loadData();
+  const handleSaveProfile = async (updates: Partial<StudentProfile>) => {
+    try {
+      const s = await updateStudentProfile(updates);
+      setStudent(s);
+      showToast('Profile saved.', 'success');
+    } catch (err: any) {
+      showToast(err?.message || 'Could not save profile.', 'error');
+      throw err;
+    }
   };
 
-  const handleCancelAppointment = async (id: string) => {
-    await updateAppointment(id, { status: 'cancelled' });
-    await loadData();
+  const handleBookAppointment = async (payload: Parameters<typeof bookAppointment>[0]) => {
+    const apt = await bookAppointment(payload);
+    setAppointments(await fetchAppointments());
+    if (currentRole === 'student') setStudent(await fetchStudent());
+    return apt;
   };
 
-  const handleUpdateAppointmentStatus = async (id: string, status: AppointmentStatus) => {
-    await updateAppointment(id, { status });
-    await loadData();
+  const refreshAppointments = async () => {
+    setAppointments(await fetchAppointments());
+    if (currentRole === 'student') setStudent(await fetchStudent());
   };
 
-  const handleSaveSessionNotes = async (
-    id: string,
-    notes: string,
-    followUp: string,
-    status: AppointmentStatus
-  ) => {
-    await updateAppointment(id, {
-      counsellorSessionNotes: notes,
-      followUpRecommended: followUp,
-      status,
-    });
-    await loadData();
+  const handleScheduleConfirm = async (apt: Appointment, dateTime: string) => {
+    if (!scheduleTarget) return;
+    try {
+      if (scheduleTarget.mode === 'reschedule') {
+        await rescheduleAppointment(apt.id, dateTime);
+        showToast('Appointment rescheduled.', 'success');
+      } else {
+        await scheduleFollowUp(apt.id, dateTime);
+        showToast('Follow-up session booked.', 'success');
+      }
+      setScheduleTarget(null);
+      await refreshAppointments();
+    } catch (err: any) {
+      showToast(err?.message || 'Could not update the appointment.', 'error');
+      throw err;
+    }
+  };
+
+  const handleCancel = async (id: string) => {
+    try {
+      await cancelAppointment(id);
+      showToast('Appointment cancelled.', 'info');
+      await refreshAppointments();
+    } catch (err: any) {
+      showToast(err?.message || 'Could not cancel.', 'error');
+    }
   };
 
   const handleSendReminder = async (id: string) => {
-    await sendAppointmentReminder(id);
-    showToast('SMS reminder sent to student mobile number.', 'success');
-    await loadData();
+    try {
+      await sendAppointmentReminder(id);
+      showToast('Reminder set.', 'success');
+      await refreshAppointments();
+    } catch (err: any) {
+      showToast(err?.message || 'Could not set reminder.', 'error');
+    }
   };
 
-  // Admin Counsellor approvals
+  const handleFeedback = async (id: string, rating: number, feedback: string) => {
+    await submitAppointmentFeedback(id, rating, feedback);
+    await refreshAppointments();
+    showToast('Thank you for your feedback.', 'success');
+  };
+
+  // ---------------- counsellor actions
+  const handleRecordAttendance = async (id: string, status: 'attended' | 'no_show') => {
+    try {
+      await recordAttendance(id, status);
+      showToast(status === 'attended' ? 'Attendance recorded.' : 'Marked as no-show.', 'success');
+      await refreshAppointments();
+    } catch (err: any) {
+      showToast(err?.message || 'Could not record attendance.', 'error');
+    }
+  };
+
+  const handleSaveNotes = async (
+    id: string,
+    notes: { counsellorSessionNotes?: string; followUpRecommended?: string; rescreeningRequested?: boolean }
+  ) => {
+    try {
+      await saveSessionNotes(id, notes);
+      showToast('Session notes saved.', 'success');
+      await refreshAppointments();
+    } catch (err: any) {
+      showToast(err?.message || 'Could not save notes.', 'error');
+      throw err;
+    }
+  };
+
+  // ---------------- admin actions
   const handleApproveCounsellor = async (id: string) => {
-    await approveCounsellor(id);
-    await loadData();
+    try {
+      await approveCounsellor(id);
+      showToast('Counsellor approved.', 'success');
+      await loadData();
+    } catch (err: any) {
+      showToast(err?.message || 'Could not approve.', 'error');
+    }
   };
-
   const handleRejectCounsellor = async (id: string) => {
-    await rejectCounsellor(id);
-    await loadData();
+    try {
+      await rejectCounsellor(id);
+      showToast('Application rejected.', 'info');
+      await loadData();
+    } catch (err: any) {
+      showToast(err?.message || 'Could not reject.', 'error');
+    }
   };
 
-  // Demo Reset
-  const handleResetDemo = async () => {
-    await resetDemo();
-    await loadData();
+  const openAuth = (tab: 'login' | 'register') => {
+    setAuthInitialTab(tab);
+    setIsAuthModalOpen(true);
   };
 
-  const latestScreening = screenings[screenings.length - 1] || null;
+  const latestScreening = screenings[0] || null;
+  const latestBand = latestScreening ? BAND_STYLE[latestScreening.stressBand] || BAND_STYLE.neutral : null;
+
+  const resourcesView = (
+    <ResourcesCenterView
+      onOpenBreathing={() => setIsBreathingModalOpen(true)}
+      onOpenReframe={() => setIsReframeModalOpen(true)}
+      onOpenCrisis={() => setIsCrisisModalOpen(true)}
+      onBookCounselling={() => (currentRole === 'student' ? setIsBookingModalOpen(true) : setIsCrisisModalOpen(true))}
+    />
+  );
+
+  if (isBooting) {
+    return (
+      <div className="min-h-screen flex items-center justify-center bg-[#F4FAF7]">
+        <Loader2 className="w-8 h-8 text-[#0D6E57] animate-spin" />
+      </div>
+    );
+  }
 
   return (
     <div className="min-h-screen bg-[#F8FAFC] text-[#172033] font-body flex flex-col selection:bg-[#2563EB]/15 selection:text-[#173B57]">
-      {/* ========================================================= */}
-      {/* 1. PUBLIC LANDING PAGE VIEW (Section 7 & 8) */}
-      {/* ========================================================= */}
-      {viewMode === 'landing' ? (
+      {viewMode === 'landing' && (
         <PublicLandingPage
-          onGetStarted={() => {
-            setAuthInitialTab('register');
-            setIsAuthModalOpen(true);
-          }}
-          onSignIn={() => {
-            setAuthInitialTab('login');
-            setIsAuthModalOpen(true);
-          }}
+          onGetStarted={() => (currentUser ? setViewMode('portal') : openAuth('register'))}
+          onSignIn={() => (currentUser ? setViewMode('portal') : openAuth('login'))}
           onOpenScreening={() => {
-            setViewMode('portal');
-            setActiveTab('dashboard');
-            setIsScreeningModalOpen(true);
+            if (currentUser?.role === 'student') {
+              setViewMode('portal');
+              setIsScreeningModalOpen(true);
+            } else if (!currentUser) {
+              openAuth('register');
+            } else {
+              setViewMode('portal');
+            }
           }}
           onOpenPrivacy={() => setIsPrivacyModalOpen(true)}
           onOpenMLInfo={() => setIsMLModalOpen(true)}
           onViewEvidenceDashboard={() => {
-            setViewMode('portal');
-            setActiveTab('evidence');
+            if (currentUser) {
+              setViewMode('portal');
+              setActiveTab('evidence');
+            } else {
+              setViewMode('public_evidence');
+            }
           }}
         />
-      ) : (
-        /* ========================================================= */
-        /* 2. AUTHENTICATED PORTAL (matching Screenshot 5) */
-        /* ========================================================= */
+      )}
+
+      {viewMode === 'public_evidence' && (
+        <div className="min-h-screen bg-[#F4FAF7] p-4 sm:p-8">
+          <button
+            type="button"
+            onClick={() => setViewMode('landing')}
+            className="mb-6 inline-flex items-center gap-2 text-sm font-semibold text-[#0B3B2C] hover:underline"
+          >
+            <ArrowLeft className="w-4 h-4" /> Back to home
+          </button>
+          <DatasetDashboardView onOpenMLInfo={() => setIsMLModalOpen(true)} onStartScreening={() => openAuth('register')} />
+        </div>
+      )}
+
+      {viewMode === 'portal' && currentUser && (
         <div className="flex-1 flex flex-col min-h-screen bg-[#F4FAF7]">
-          {/* Top Full-Width Header (matching Screenshot 5) */}
           <Header
             currentRole={currentRole}
             onRoleChange={handleRoleChange}
             currentUser={currentUser}
-            onOpenSignIn={() => {
-              setAuthInitialTab('login');
-              setIsAuthModalOpen(true);
-            }}
+            demoMode={Boolean(config?.demoMode)}
             onSignOut={handleSignOut}
             onGoToLanding={() => setViewMode('landing')}
           />
 
           <div className="flex-1 flex flex-col md:flex-row min-h-0">
-            {/* Desktop Left Sidebar + Mobile Bottom Navigation */}
             <Navigation
               currentTab={activeTab}
-              onSelectTab={(tab) => setActiveTab(tab)}
-              currentUser={currentUser}
+              onSelectTab={setActiveTab}
               currentRole={currentRole}
-              onRoleChange={handleRoleChange}
-              onSignOut={handleSignOut}
-              onOpenSettings={() => setIsSettingsModalOpen(true)}
               onOpenHelp={() => setIsHelpModalOpen(true)}
               onOpenPrivacy={() => setIsPrivacyModalOpen(true)}
               onOpenMLInfo={() => setIsMLModalOpen(true)}
               onOpenSafetyTests={() => setIsSafetyTestsModalOpen(true)}
+              onGoToLanding={() => setViewMode('landing')}
             />
 
-            {/* Main Content Area */}
             <div className="flex-1 flex flex-col min-w-0 bg-[#F4FAF7]">
-              {/* Portal Tab Content */}
-              <main className="flex-1 p-4 sm:p-6 lg:p-8 pb-20 md:pb-8">
-              {isLoading && !student ? (
-                <div className="flex flex-col items-center justify-center min-h-[400px]">
-                  <Loader2 className="w-8 h-8 text-[#2563EB] animate-spin mb-3" />
-                  <div className="text-sm font-semibold text-[#172033]">
-                    Loading your university portal...
+              <main className="flex-1 p-4 sm:p-6 lg:p-8 pb-24 md:pb-8">
+                {isLoading && currentRole === 'student' && !student ? (
+                  <div className="flex flex-col items-center justify-center min-h-[400px]">
+                    <Loader2 className="w-8 h-8 text-[#2563EB] animate-spin mb-3" />
+                    <div className="text-sm font-semibold text-[#172033]">Loading your portal…</div>
                   </div>
-                </div>
-              ) : (
-                <>
-                  {/* ========================================================= */}
-                  {/* STUDENT ROLE TABS */}
-                  {/* ========================================================= */}
-                  {currentRole === 'student' && (
-                    <>
-                      {/* Home / Student Dashboard (Section 10 & 11) */}
-                      {activeTab === 'dashboard' && (
-                        <StudentDashboard
-                          student={student}
-                          latestScreening={latestScreening}
-                          appointments={appointments}
-                          resourcesCount={resources.length || 12}
-                          onStartScreening={() => setIsScreeningModalOpen(true)}
-                          onBookAppointment={() => setIsBookingModalOpen(true)}
-                          onNavigateTab={(tab) => setActiveTab(tab)}
-                          onOpenCrisis={() => setIsCrisisModalOpen(true)}
-                        />
-                      )}
+                ) : (
+                  <>
+                    {/* ---------------- STUDENT ---------------- */}
+                    {currentRole === 'student' && student && (
+                      <>
+                        {activeTab === 'dashboard' && (
+                          <StudentDashboard
+                            student={student}
+                            latestScreening={latestScreening}
+                            appointments={appointments}
+                            onStartScreening={() => setIsScreeningModalOpen(true)}
+                            onBookAppointment={() => setIsBookingModalOpen(true)}
+                            onNavigateTab={setActiveTab}
+                            onOpenCrisis={() => setIsCrisisModalOpen(true)}
+                            onCompleteRegistration={handleCompleteRegistration}
+                            onGiveFeedback={setFeedbackTarget}
+                          />
+                        )}
 
-                      {/* Well-being Screening Tab */}
-                      {activeTab === 'wellbeing' && (
-                        <div className="space-y-6 max-w-4xl mx-auto">
-                          <div className="flex flex-col sm:flex-row sm:items-center sm:justify-between gap-4">
-                            <div>
-                              <h1 className="text-3xl font-bold font-heading text-[#172033]">
-                                Well-being Screening
-                              </h1>
-                              <p className="text-sm text-[#64748B] mt-1 font-normal">
-                                Confidential 3–5 min check-ins embedded in your university journey.
-                              </p>
-                            </div>
+                        {activeTab === 'registration' && (
+                          <StudentRegistrationView
+                            student={student}
+                            onSave={handleSaveProfile}
+                            onCompleteRegistration={handleCompleteRegistration}
+                            onProceedToScreening={() => setIsScreeningModalOpen(true)}
+                          />
+                        )}
 
-                            <button
-                              type="button"
-                              onClick={() => setIsScreeningModalOpen(true)}
-                              className="px-5 py-2.5 bg-[#2563EB] hover:bg-blue-700 text-white text-sm font-semibold rounded-xl shadow-xs transition-colors"
-                            >
-                              Take new check-in
-                            </button>
-                          </div>
-
-                          {/* Latest screening summary */}
-                          {latestScreening ? (
-                            <div className="bg-white rounded-2xl border border-slate-200 p-6 sm:p-8 shadow-2xs space-y-5">
-                              <div className="flex items-center justify-between pb-3 border-b border-slate-100">
-                                <div>
-                                  <span className="text-xs font-bold uppercase tracking-wider text-[#64748B]">
-                                    Latest check-in
-                                  </span>
-                                  <h2 className="text-xl font-bold font-heading text-[#172033] mt-0.5">
-                                    Completed on {new Date(latestScreening.timestamp).toLocaleDateString('en-GB', { day: 'numeric', month: 'long', year: 'numeric' })}
-                                  </h2>
-                                </div>
-
-                                <div className={`px-3 py-1 rounded-full text-xs font-bold uppercase ${
-                                  latestScreening.stressBand === 'low'
-                                    ? 'bg-emerald-100 text-[#16A34A]'
-                                    : 'bg-amber-100 text-[#F59E0B]'
-                                }`}>
-                                  {latestScreening.stressBand === 'low' ? 'Low / Mild' : 'Moderate / High'}
-                                </div>
+                        {activeTab === 'wellbeing' && (
+                          <div className="space-y-6 max-w-4xl mx-auto">
+                            <div className="flex flex-col sm:flex-row sm:items-center sm:justify-between gap-4">
+                              <div>
+                                <h1 className="text-3xl font-bold font-heading text-[#172033]">Well-being screening</h1>
+                                <p className="text-sm text-[#64748B] mt-1">
+                                  A confidential 3–5 minute check-in. It is optional and is not a diagnosis.
+                                </p>
                               </div>
-
-                              <p className="text-sm text-[#172033] leading-relaxed">
-                                {latestScreening.stressBand === 'low'
-                                  ? 'Your responses do not currently indicate a high level of concern based on this screening. You can still explore our wellness resources and support services.'
-                                  : 'Your responses indicate that you may benefit from speaking with someone at the university. You can choose what feels right for you.'}
-                              </p>
-
-                              <div className="pt-2 flex flex-wrap gap-3">
-                                <button
-                                  type="button"
-                                  onClick={() => setIsBookingModalOpen(true)}
-                                  className="px-5 py-2.5 bg-[#2563EB] hover:bg-blue-700 text-white text-sm font-semibold rounded-xl transition-colors cursor-pointer"
-                                >
-                                  Book counselling
-                                </button>
-                                <button
-                                  type="button"
-                                  onClick={() => setActiveTab('resources')}
-                                  className="px-5 py-2.5 bg-slate-100 hover:bg-slate-200 text-[#172033] text-sm font-semibold rounded-xl transition-colors cursor-pointer"
-                                >
-                                  Explore resources
-                                </button>
-                              </div>
-                            </div>
-                          ) : (
-                            <div className="bg-white rounded-2xl border border-slate-200 p-8 text-center space-y-4">
-                              <h3 className="text-lg font-bold font-heading text-[#172033]">
-                                No screening completed yet
-                              </h3>
-                              <p className="text-sm text-[#64748B] max-w-sm mx-auto">
-                                Complete your first 3–5 min check-in to receive matched support guidance.
-                              </p>
                               <button
                                 type="button"
                                 onClick={() => setIsScreeningModalOpen(true)}
-                                className="px-6 py-2.5 bg-[#2563EB] text-white text-sm font-semibold rounded-xl"
+                                className="px-5 py-2.5 bg-[#2563EB] hover:bg-blue-700 text-white text-sm font-semibold rounded-xl shadow-xs"
                               >
-                                Start screening →
+                                {latestScreening ? 'Take a new check-in' : 'Start check-in'}
                               </button>
                             </div>
-                          )}
-                        </div>
-                      )}
 
-                      {/* Appointments Tab (Section 22) */}
-                      {activeTab === 'appointments' && (
-                        <AppointmentsPage
-                          appointments={appointments}
-                          onOpenBooking={() => setIsBookingModalOpen(true)}
-                          onReschedule={(apt) => setRescheduleTarget(apt)}
-                          onCancel={handleCancelAppointment}
-                          onSendReminder={handleSendReminder}
-                        />
-                      )}
+                            {latestScreening && latestBand ? (
+                              <div className="bg-white rounded-2xl border border-slate-200 p-6 sm:p-8 shadow-2xs space-y-5">
+                                <div className="flex items-center justify-between pb-3 border-b border-slate-100 gap-3">
+                                  <div>
+                                    <span className="text-xs font-bold uppercase tracking-wider text-[#64748B]">Latest check-in</span>
+                                    <h2 className="text-xl font-bold font-heading text-[#172033] mt-0.5">
+                                      {new Date(latestScreening.timestamp).toLocaleDateString('en-ZA', {
+                                        day: 'numeric',
+                                        month: 'long',
+                                        year: 'numeric',
+                                      })}
+                                    </h2>
+                                  </div>
+                                  <div className={`px-3 py-1 rounded-full text-xs font-bold uppercase ${latestBand.cls}`}>
+                                    {latestBand.label} stress
+                                  </div>
+                                </div>
+                                <p className="text-sm leading-relaxed">{latestBand.text}</p>
+                                {latestScreening.contributingFactors && latestScreening.contributingFactors.length > 0 && (
+                                  <div className="space-y-1.5">
+                                    <div className="text-xs font-bold uppercase tracking-wider text-[#64748B]">What influenced this result</div>
+                                    <ul className="text-sm space-y-1">
+                                      {latestScreening.contributingFactors.slice(0, 4).map((f) => (
+                                        <li key={f.feature} className="flex gap-2">
+                                          <span className={f.impact === 'elevating' ? 'text-[#B45309]' : 'text-[#15803D]'}>
+                                            {f.impact === 'elevating' ? '▲' : '▼'}
+                                          </span>
+                                          <span>
+                                            <strong>{f.name}</strong> — {f.description}
+                                          </span>
+                                        </li>
+                                      ))}
+                                    </ul>
+                                  </div>
+                                )}
+                                <div className="pt-2 flex flex-wrap gap-3">
+                                  <button
+                                    type="button"
+                                    onClick={() => setIsBookingModalOpen(true)}
+                                    className="px-5 py-2.5 bg-[#2563EB] hover:bg-blue-700 text-white text-sm font-semibold rounded-xl"
+                                  >
+                                    Book counselling
+                                  </button>
+                                  <button
+                                    type="button"
+                                    onClick={() => setActiveTab('resources')}
+                                    className="px-5 py-2.5 bg-slate-100 hover:bg-slate-200 text-sm font-semibold rounded-xl"
+                                  >
+                                    Explore resources
+                                  </button>
+                                  <button
+                                    type="button"
+                                    onClick={() => setActiveTab('history')}
+                                    className="px-5 py-2.5 bg-slate-100 hover:bg-slate-200 text-sm font-semibold rounded-xl"
+                                  >
+                                    View history
+                                  </button>
+                                </div>
+                              </div>
+                            ) : (
+                              <div className="bg-white rounded-2xl border border-slate-200 p-8 text-center space-y-4">
+                                <h3 className="text-lg font-bold font-heading">No check-in completed yet</h3>
+                                <p className="text-sm text-[#64748B] max-w-sm mx-auto">
+                                  Answer 11 short questions to see your stress level and matched support options.
+                                </p>
+                                <button
+                                  type="button"
+                                  onClick={() => setIsScreeningModalOpen(true)}
+                                  className="px-6 py-2.5 bg-[#2563EB] text-white text-sm font-semibold rounded-xl"
+                                >
+                                  Start check-in
+                                </button>
+                              </div>
+                            )}
+                          </div>
+                        )}
 
-                      {/* Resources Tab (Section 27) */}
-                      {activeTab === 'resources' && (
-                        <ResourcesCenterView
-                          onOpenBreathing={() => setIsBreathingModalOpen(true)}
-                          onOpenReframe={() => setIsReframeModalOpen(true)}
-                          onOpenCrisis={() => setIsCrisisModalOpen(true)}
-                          onBookCounselling={() => setIsBookingModalOpen(true)}
-                        />
-                      )}
+                        {activeTab === 'appointments' && (
+                          <AppointmentsPage
+                            appointments={appointments}
+                            onOpenBooking={() => setIsBookingModalOpen(true)}
+                            onReschedule={(apt) => setScheduleTarget({ apt, mode: 'reschedule' })}
+                            onCancel={handleCancel}
+                            onSendReminder={handleSendReminder}
+                            onGiveFeedback={setFeedbackTarget}
+                          />
+                        )}
 
-                      {/* History / Timeline Tab (Section 25 & 26) */}
-                      {activeTab === 'history' && (
-                        <HistoryTimelineView
-                          screenings={screenings}
-                          appointments={appointments}
-                          onStartReScreening={() => setIsScreeningModalOpen(true)}
-                        />
-                      )}
+                        {activeTab === 'resources' && resourcesView}
 
-                      {/* Registration Tab */}
-                      {activeTab === 'registration' && student && (
-                        <StudentRegistrationView
-                          student={student}
-                          onProceedToScreening={() => setIsScreeningModalOpen(true)}
-                        />
-                      )}
+                        {activeTab === 'history' && (
+                          <HistoryTimelineView
+                            screenings={screenings}
+                            appointments={appointments}
+                            rescreeningDue={student.screeningStatus === 'rescreening_due'}
+                            onStartReScreening={() => setIsScreeningModalOpen(true)}
+                          />
+                        )}
 
-                      {/* Dataset & Graphs Dashboard Tab */}
-                      {activeTab === 'evidence' && (
-                        <DatasetDashboardView
-                          onStartScreening={() => setIsScreeningModalOpen(true)}
-                        />
-                      )}
-                    </>
-                  )}
+                        {activeTab === 'evidence' && (
+                          <DatasetDashboardView
+                            onStartScreening={() => setIsScreeningModalOpen(true)}
+                            onOpenMLInfo={() => setIsMLModalOpen(true)}
+                          />
+                        )}
+                      </>
+                    )}
 
-                  {/* ========================================================= */}
-                  {/* COUNSELLOR ROLE TABS (Section 23 & 24) */}
-                  {/* ========================================================= */}
-                  {currentRole === 'counsellor' && (
-                    <>
-                      {activeTab === 'dashboard' || activeTab === 'appointments' ? (
-                        <CounsellorDashboard
-                          appointments={appointments}
-                          currentUser={currentUser}
-                          onUpdateStatus={handleUpdateAppointmentStatus}
-                          onSaveNotes={handleSaveSessionNotes}
-                        />
-                      ) : activeTab === 'resources' ? (
-                        <ResourcesCenterView
-                          onOpenBreathing={() => setIsBreathingModalOpen(true)}
-                          onOpenReframe={() => setIsReframeModalOpen(true)}
-                          onOpenCrisis={() => setIsCrisisModalOpen(true)}
-                          onBookCounselling={() => setIsBookingModalOpen(true)}
-                        />
-                      ) : activeTab === 'evidence' ? (
-                        <DatasetDashboardView
-                          onStartScreening={() => setIsScreeningModalOpen(true)}
-                        />
-                      ) : null}
-                    </>
-                  )}
+                    {/* ---------------- COUNSELLOR ---------------- */}
+                    {currentRole === 'counsellor' && (
+                      <>
+                        {(activeTab === 'dashboard' || activeTab === 'appointments') && (
+                          <CounsellorDashboard
+                            appointments={appointments}
+                            screenings={screenings}
+                            currentUser={currentUser}
+                            onRecordAttendance={handleRecordAttendance}
+                            onSaveNotes={handleSaveNotes}
+                            onBookFollowUp={(apt) => setScheduleTarget({ apt, mode: 'follow_up' })}
+                            onReschedule={(apt) => setScheduleTarget({ apt, mode: 'reschedule' })}
+                            onCancel={handleCancel}
+                          />
+                        )}
+                        {activeTab === 'resources' && resourcesView}
+                        {activeTab === 'evidence' && <DatasetDashboardView onOpenMLInfo={() => setIsMLModalOpen(true)} />}
+                      </>
+                    )}
 
-                  {/* ========================================================= */}
-                  {/* ADMIN ROLE TABS (Section 28) */}
-                  {/* ========================================================= */}
-                  {currentRole === 'admin' && (
-                    <>
-                      {activeTab === 'evidence' ? (
-                        <DatasetDashboardView
-                          onStartScreening={() => setIsScreeningModalOpen(true)}
-                        />
-                      ) : activeTab === 'dashboard' || activeTab === 'analytics' || activeTab === 'counsellors' ? (
-                        <AdminOverviewDashboard
-                          analytics={analytics}
-                          counsellors={counsellors}
-                          onApproveCounsellor={handleApproveCounsellor}
-                          onRejectCounsellor={handleRejectCounsellor}
-                        />
-                      ) : activeTab === 'resources' ? (
-                        <ResourcesCenterView
-                          onOpenBreathing={() => setIsBreathingModalOpen(true)}
-                          onOpenReframe={() => setIsReframeModalOpen(true)}
-                          onOpenCrisis={() => setIsCrisisModalOpen(true)}
-                          onBookCounselling={() => setIsBookingModalOpen(true)}
-                        />
-                      ) : null}
-                    </>
-                  )}
-                </>
-              )}
-            </main>
+                    {/* ---------------- ADMIN ---------------- */}
+                    {(currentRole === 'admin' || currentRole === 'dean') && (
+                      <>
+                        {activeTab === 'evidence' ? (
+                          <DatasetDashboardView onOpenMLInfo={() => setIsMLModalOpen(true)} />
+                        ) : (
+                          <AdminOverviewDashboard
+                            analytics={analytics}
+                            counsellors={counsellors}
+                            onApproveCounsellor={handleApproveCounsellor}
+                            onRejectCounsellor={handleRejectCounsellor}
+                            onOpenMLInfo={() => setIsMLModalOpen(true)}
+                            onOpenSafetyTests={() => setIsSafetyTestsModalOpen(true)}
+                            onRefresh={() => loadData()}
+                          />
+                        )}
+                      </>
+                    )}
+                  </>
+                )}
+              </main>
+            </div>
           </div>
         </div>
-      </div>
-    )}
+      )}
 
-      {/* ========================================================= */}
-      {/* INTERACTIVE MODALS */}
-      {/* ========================================================= */}
+      {/* ---------------- MODALS ---------------- */}
       <AuthModal
         isOpen={isAuthModalOpen}
         onClose={() => setIsAuthModalOpen(false)}
-        onLogin={handleLogin}
-        onRegister={handleRegister}
+        onAuthenticated={(session, opts) => enterPortal(session, opts)}
         initialTab={authInitialTab}
+        config={config}
       />
 
-      <WellbeingScreeningModal
-        isOpen={isScreeningModalOpen}
-        onClose={() => setIsScreeningModalOpen(false)}
-        onSubmit={handleSubmitScreening}
-        onBookCounselling={() => setIsBookingModalOpen(true)}
-        onExploreResources={() => {
-          setViewMode('portal');
-          setActiveTab('resources');
-        }}
-        initialInput={latestScreening?.input}
-        onOpenPrivacy={() => setIsPrivacyModalOpen(true)}
-        onOpenCrisis={() => setIsCrisisModalOpen(true)}
-        onOpenMLInfo={() => setIsMLModalOpen(true)}
-      />
+      {currentRole === 'student' && currentUser && (
+        <>
+          <WellbeingScreeningModal
+            isOpen={isScreeningModalOpen}
+            onClose={() => setIsScreeningModalOpen(false)}
+            onSubmit={handleSubmitScreening}
+            onBookCounselling={() => {
+              setIsScreeningModalOpen(false);
+              setIsBookingModalOpen(true);
+            }}
+            onExploreResources={() => {
+              setIsScreeningModalOpen(false);
+              setViewMode('portal');
+              setActiveTab('resources');
+            }}
+            onOpenPrivacy={() => setIsPrivacyModalOpen(true)}
+            onOpenCrisis={() => setIsCrisisModalOpen(true)}
+            onOpenMLInfo={() => setIsMLModalOpen(true)}
+            isRegistration={isRegistrationScreening}
+          />
 
-      <CounsellingBookingModal
-        isOpen={isBookingModalOpen}
-        onClose={() => setIsBookingModalOpen(false)}
-        counsellors={counsellors}
-        onConfirmBooking={handleBookAppointment}
-        onViewAppointments={() => {
-          setViewMode('portal');
-          setActiveTab('appointments');
-        }}
-      />
+          <CounsellingBookingModal
+            isOpen={isBookingModalOpen}
+            onClose={() => setIsBookingModalOpen(false)}
+            counsellors={counsellors}
+            onConfirmBooking={handleBookAppointment}
+            onViewAppointments={() => {
+              setIsBookingModalOpen(false);
+              setViewMode('portal');
+              setActiveTab('appointments');
+            }}
+          />
+
+          <FeedbackModal
+            appointment={feedbackTarget}
+            isOpen={Boolean(feedbackTarget)}
+            onClose={() => setFeedbackTarget(null)}
+            onSubmitFeedback={handleFeedback}
+          />
+        </>
+      )}
 
       <RescheduleModal
-        appointment={rescheduleTarget}
-        isOpen={Boolean(rescheduleTarget)}
-        onClose={() => setRescheduleTarget(null)}
-        onReschedule={handleReschedule}
+        appointment={scheduleTarget?.apt ?? null}
+        isOpen={Boolean(scheduleTarget)}
+        mode={scheduleTarget?.mode ?? 'reschedule'}
+        onClose={() => setScheduleTarget(null)}
+        onConfirm={handleScheduleConfirm}
       />
 
-      <BreathingModal
-        isOpen={isBreathingModalOpen}
-        onClose={() => setIsBreathingModalOpen(false)}
-      />
-
-      <CognitiveReframeModal
-        isOpen={isReframeModalOpen}
-        onClose={() => setIsReframeModalOpen(false)}
-      />
-
-      <CrisisModal
-        isOpen={isCrisisModalOpen}
-        onClose={() => setIsCrisisModalOpen(false)}
-      />
-
-      <SettingsModal
-        isOpen={isSettingsModalOpen}
-        onClose={() => setIsSettingsModalOpen(false)}
-      />
-
-      <HelpModal
-        isOpen={isHelpModalOpen}
-        onClose={() => setIsHelpModalOpen(false)}
-        onOpenCrisis={() => setIsCrisisModalOpen(true)}
-      />
-
+      <BreathingModal isOpen={isBreathingModalOpen} onClose={() => setIsBreathingModalOpen(false)} />
+      <CognitiveReframeModal isOpen={isReframeModalOpen} onClose={() => setIsReframeModalOpen(false)} />
+      <CrisisModal isOpen={isCrisisModalOpen} onClose={() => setIsCrisisModalOpen(false)} />
+      <HelpModal isOpen={isHelpModalOpen} onClose={() => setIsHelpModalOpen(false)} onOpenCrisis={() => setIsCrisisModalOpen(true)} />
       <PrivacyAndClinicalSafetyModal
         isOpen={isPrivacyModalOpen}
         onClose={() => setIsPrivacyModalOpen(false)}
         onOpenCrisis={() => setIsCrisisModalOpen(true)}
         onOpenSafetyTests={() => setIsSafetyTestsModalOpen(true)}
       />
-
-      <MLTransparencyModal
-        isOpen={isMLModalOpen}
-        onClose={() => setIsMLModalOpen(false)}
-      />
-
+      <MLTransparencyModal isOpen={isMLModalOpen} onClose={() => setIsMLModalOpen(false)} />
       <ClinicalSafetyTestSuiteModal
         isOpen={isSafetyTestsModalOpen}
         onClose={() => setIsSafetyTestsModalOpen(false)}
         onOpenCrisis={() => setIsCrisisModalOpen(true)}
       />
 
-      {/* Discreet Demo Controller for seamless presentation transitions */}
-      <DemoController
-        currentRole={currentRole}
-        onRoleChange={handleRoleChange}
-        onResetDemo={handleResetDemo}
-        onTriggerScreening={() => {
-          setViewMode('portal');
-          setIsScreeningModalOpen(true);
-        }}
-        onTriggerBooking={() => {
-          setViewMode('portal');
-          setIsBookingModalOpen(true);
-        }}
-        onNavigateTab={(tab) => {
-          setViewMode('portal');
-          setActiveTab(tab);
-        }}
-        onTriggerSafetyTests={() => setIsSafetyTestsModalOpen(true)}
-      />
+      {config?.demoMode && currentUser && viewMode === 'portal' && (
+        <DemoController
+          currentRole={currentRole}
+          onRoleChange={handleRoleChange}
+          onResetDemo={handleResetDemo}
+          onTriggerScreening={() => {
+            if (currentRole === 'student') setIsScreeningModalOpen(true);
+            else showToast('Switch to the student role to take a screening.', 'info');
+          }}
+          onTriggerBooking={() => {
+            if (currentRole === 'student') setIsBookingModalOpen(true);
+            else showToast('Switch to the student role to book.', 'info');
+          }}
+          onNavigateTab={setActiveTab}
+          onTriggerSafetyTests={() => setIsSafetyTestsModalOpen(true)}
+        />
+      )}
     </div>
   );
 }

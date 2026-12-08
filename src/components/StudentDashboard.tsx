@@ -1,32 +1,29 @@
 import React from 'react';
 import type { StudentProfile, ScreeningRecord, Appointment } from '../types/index.ts';
-import {
-  FileText,
-  Activity,
-  Heart,
-  Calendar,
-  RotateCcw,
-  ArrowRight,
-  ChevronRight,
-  Sparkles,
-  ShieldCheck,
-  Clock,
-  Brain,
-  CheckCircle,
-} from 'lucide-react';
+import { FileText, Activity, Heart, Calendar, RotateCcw, ArrowRight, ChevronRight, Star, AlertTriangle } from 'lucide-react';
 
 interface StudentDashboardProps {
   student: StudentProfile | null;
   latestScreening: ScreeningRecord | null;
   appointments: Appointment[];
-  resourcesCount?: number;
   onStartScreening: () => void;
   onBookAppointment: () => void;
   onNavigateTab: (tab: string) => void;
   onOpenCrisis: () => void;
-  onOpenBreathing?: () => void;
-  onOpenGrounding?: () => void;
-  onOpenReframe?: () => void;
+  onCompleteRegistration: () => void;
+  onGiveFeedback: (apt: Appointment) => void;
+}
+
+const BAND: Record<string, { label: string; cls: string }> = {
+  low: { label: 'Low', cls: 'bg-emerald-100 text-emerald-800' },
+  moderate: { label: 'Medium', cls: 'bg-amber-100 text-amber-800' },
+  high: { label: 'High', cls: 'bg-rose-100 text-rose-800' },
+  neutral: { label: 'Recorded', cls: 'bg-blue-100 text-blue-800' },
+};
+
+function greeting() {
+  const h = Number(new Date().toLocaleString('en-GB', { hour: '2-digit', hour12: false, timeZone: 'Africa/Johannesburg' }));
+  return h < 12 ? 'Good morning' : h < 18 ? 'Good afternoon' : 'Good evening';
 }
 
 export const StudentDashboard: React.FC<StudentDashboardProps> = ({
@@ -36,238 +33,241 @@ export const StudentDashboard: React.FC<StudentDashboardProps> = ({
   onStartScreening,
   onBookAppointment,
   onNavigateTab,
+  onOpenCrisis,
+  onCompleteRegistration,
+  onGiveFeedback,
 }) => {
-  // Lethabo from Screenshot 5 or active student name
-  const displayName = student?.fullName ? student.fullName.split(' ')[0] : 'Lethabo';
+  const firstName = student?.fullName?.split(' ')[0] || 'there';
   const hasScreened = Boolean(latestScreening);
-  const pulseScore = latestScreening?.pulseScore ?? (student?.pulseScore || 72);
-  const nextAppointment = appointments.find((a) => a.status === 'booked' || a.status === 'rescheduled');
+  const band = latestScreening ? BAND[latestScreening.stressBand] : null;
+  const upcoming = appointments.filter((a) => a.status === 'booked' || a.status === 'rescheduled');
+  const next = upcoming[0];
+  const attended = appointments.filter((a) => a.status === 'attended');
+  const awaitingFeedback = attended.find((a) => !a.rating);
+  const followUp = attended.find((a) => a.followUpRecommended);
+  const registrationDone = student?.registrationStatus === 'completed';
+  const rescreenDue = student?.screeningStatus === 'rescreening_due';
+  const progress = student?.registrationProgressPercent ?? 0;
+
+  const journey = [
+    { label: 'Registration', done: registrationDone },
+    { label: 'Well-being screening', done: hasScreened },
+    { label: 'Stress feedback', done: hasScreened },
+    { label: 'Counselling booking', done: appointments.length > 0 },
+    { label: 'Attendance', done: attended.length > 0 },
+    { label: 'Follow-up', done: Boolean(followUp) || appointments.some((a) => a.followUpOf) },
+    { label: 'Re-screening', done: attended.length > 0 && Boolean(latestScreening) && latestScreening!.timestamp > (attended[attended.length - 1]?.dateTime || '') },
+  ];
+  const currentIndex = journey.findIndex((j) => !j.done);
 
   return (
-    <div className="space-y-6 max-w-6xl mx-auto selection:bg-emerald-100">
-      {/* 1. Header Greeting (matching Screenshot 5) */}
+    <div className="space-y-6 max-w-6xl mx-auto">
       <div className="flex flex-col sm:flex-row sm:items-center sm:justify-between gap-3">
         <div>
           <div className="text-xs font-medium text-slate-500 mb-1">
-            Monday, 28 September
+            {new Date().toLocaleDateString('en-GB', { weekday: 'long', day: 'numeric', month: 'long', year: 'numeric' })}
           </div>
           <h1 className="text-2xl sm:text-3xl font-bold font-heading text-[#0A2E23] tracking-tight">
-            Good evening, {displayName}.
+            {greeting()}, {firstName}.
           </h1>
-          <p className="text-sm text-slate-500 mt-0.5">
-            Your registration and wellbeing journey, in one place.
-          </p>
+          <p className="text-sm text-slate-500 mt-0.5">Your registration and well-being support, in one place.</p>
         </div>
-
-        <div>
+        {student?.studentId && (
           <span className="inline-flex items-center px-3 py-1 rounded-full text-xs font-semibold bg-[#D1F2E2] text-[#0A5737]">
-            2026 registration
+            {student.studentId}
           </span>
-        </div>
+        )}
       </div>
 
-      {/* 2. Top Two Hero Cards (Registration Progress + Wellbeing Pulse) */}
+      {latestScreening?.safetyFlag && (
+        <div className="p-4 rounded-2xl bg-rose-50 border border-rose-200 flex flex-col sm:flex-row sm:items-center justify-between gap-3">
+          <div className="flex items-start gap-3 text-sm text-rose-950">
+            <AlertTriangle className="w-5 h-5 text-[#DC2626] shrink-0 mt-0.5" />
+            <span>If you are thinking about harming yourself, please reach out now. Free 24-hour support: 0800 567 567.</span>
+          </div>
+          <button type="button" onClick={onOpenCrisis} className="px-4 py-2 rounded-xl bg-[#DC2626] text-white text-xs font-semibold shrink-0">
+            Crisis contacts
+          </button>
+        </div>
+      )}
+
       <div className="grid grid-cols-1 lg:grid-cols-12 gap-5 items-stretch">
-        {/* Left Card: Registration Progress (85%) */}
-        <div className="lg:col-span-7 bg-white rounded-2xl p-6 sm:p-7 border border-slate-200/90 shadow-2xs flex flex-col justify-between">
+        {/* Registration */}
+        <div className="lg:col-span-7 bg-white rounded-2xl p-6 sm:p-7 border border-slate-200/90 shadow-2xs flex flex-col justify-between gap-5">
           <div>
             <div className="flex items-center justify-between mb-2">
-              <span className="text-[11px] font-bold text-emerald-800 uppercase tracking-wider">
-                REGISTRATION PROGRESS
-              </span>
+              <span className="text-[11px] font-bold text-emerald-800 uppercase tracking-wider">Registration</span>
               <FileText className="w-5 h-5 text-slate-400" />
             </div>
-
-            <div className="text-4xl sm:text-5xl font-extrabold text-[#0A2E23] tracking-tight mb-4 tabular-nums">
-              85%
-            </div>
-
-            {/* Dark green progress bar */}
-            <div className="w-full bg-slate-100 rounded-full h-2 mb-6 overflow-hidden">
-              <div
-                className="bg-[#0B3B2C] h-2 rounded-full transition-all duration-700 ease-out"
-                style={{ width: '85%' }}
-              />
+            <div className="text-4xl sm:text-5xl font-extrabold text-[#0A2E23] tracking-tight mb-4 tabular-nums">{progress}%</div>
+            <div className="w-full bg-slate-100 rounded-full h-2 overflow-hidden">
+              <div className="bg-[#0B3B2C] h-2 rounded-full transition-all duration-700" style={{ width: `${progress}%` }} />
             </div>
           </div>
 
-          {/* Embedded callout inside the card */}
-          <div className="bg-[#FAFDFB] border border-emerald-100 rounded-xl p-4 flex flex-col sm:flex-row sm:items-center justify-between gap-3">
-            <div className="flex items-start gap-3">
-              <div className="w-9 h-9 rounded-lg bg-[#FEEBE8] text-[#E11D48] flex items-center justify-center shrink-0 mt-0.5">
-                <Activity className="w-4 h-4 text-[#E11D48]" />
-              </div>
+          {!registrationDone ? (
+            <div className="bg-[#FAFDFB] border border-emerald-100 rounded-xl p-4 flex flex-col sm:flex-row sm:items-center justify-between gap-3">
               <div>
-                <div className="text-sm font-bold text-[#0A2E23]">
-                  Wellbeing check-in is next
-                </div>
-                <div className="text-xs text-slate-500 mt-0.5">
-                  A private 60-second screening. Your result never affects registration.
-                </div>
+                <div className="text-sm font-bold text-[#0A2E23]">Final step: optional well-being check</div>
+                <div className="text-xs text-slate-500 mt-0.5">Take the 3-minute check, or skip it. Either way your registration completes.</div>
+              </div>
+              <div className="flex gap-2 shrink-0">
+                <button type="button" onClick={onStartScreening} className="px-4 py-2 bg-[#0B3B2C] text-white text-xs font-semibold rounded-lg">
+                  Take check
+                </button>
+                <button type="button" onClick={onCompleteRegistration} className="px-4 py-2 bg-slate-100 text-[#0A2E23] text-xs font-semibold rounded-lg">
+                  Skip & finish
+                </button>
               </div>
             </div>
-
-            <button
-              type="button"
-              onClick={onStartScreening}
-              className="px-4 py-2 bg-[#0B3B2C] hover:bg-[#07291F] text-white text-xs font-semibold rounded-lg transition-colors flex items-center justify-center gap-1.5 shrink-0 cursor-pointer shadow-2xs"
-            >
-              <span>Screen now</span>
-              <ArrowRight className="w-3.5 h-3.5" />
-            </button>
-          </div>
+          ) : rescreenDue || !hasScreened ? (
+            <div className="bg-[#FAFDFB] border border-emerald-100 rounded-xl p-4 flex flex-col sm:flex-row sm:items-center justify-between gap-3">
+              <div>
+                <div className="text-sm font-bold text-[#0A2E23]">{rescreenDue ? 'Your counsellor suggested a re-screening' : 'Well-being check available'}</div>
+                <div className="text-xs text-slate-500 mt-0.5">Confidential and voluntary. It never affects your registration.</div>
+              </div>
+              <button type="button" onClick={onStartScreening} className="px-4 py-2 bg-[#0B3B2C] text-white text-xs font-semibold rounded-lg flex items-center gap-1.5 shrink-0">
+                Start check <ArrowRight className="w-3.5 h-3.5" />
+              </button>
+            </div>
+          ) : (
+            <div className="text-xs text-slate-500">Registration complete. You can take a new well-being check at any time.</div>
+          )}
         </div>
 
-        {/* Right Card: Wellbeing Pulse (Dark Forest Green) */}
+        {/* Stress indicator */}
         <div className="lg:col-span-5 bg-[#0B3B2C] text-white rounded-2xl p-6 sm:p-7 shadow-xs flex flex-col justify-between">
           <div>
             <div className="flex items-center justify-between text-emerald-200 mb-3">
-              <span className="text-[11px] font-bold uppercase tracking-wider">
-                WELLBEING PULSE
-              </span>
+              <span className="text-[11px] font-bold uppercase tracking-wider">Latest stress indicator</span>
               <Activity className="w-5 h-5 text-emerald-400" />
             </div>
-
-            <div className="text-4xl sm:text-5xl font-extrabold text-white tracking-tight mb-2 tabular-nums">
-              {hasScreened ? (
-                <>
-                  {pulseScore}
-                  <span className="text-2xl font-normal text-emerald-200">/100</span>
-                </>
-              ) : (
-                <>
-                  —<span className="text-2xl font-normal text-emerald-200">/100</span>
-                </>
-              )}
-            </div>
-
-            <p className="text-xs text-emerald-100/90 leading-relaxed max-w-xs">
-              {hasScreened
-                ? latestScreening?.aiAnalysis?.clinicalSummary || 'A little stretched. Your next check-in is ready.'
-                : 'Complete your check-in to see your private pulse.'}
-            </p>
+            {hasScreened && band ? (
+              <>
+                <div className="flex items-baseline gap-3 mb-2">
+                  <span className="text-4xl font-extrabold tracking-tight">{band.label}</span>
+                  <span className="text-sm text-emerald-200">index {latestScreening!.pulseScore}/100</span>
+                </div>
+                <p className="text-xs text-emerald-100/90 leading-relaxed">{latestScreening!.aiAnalysis.clinicalSummary}</p>
+                <p className="text-[11px] text-emerald-200/80 mt-2">
+                  Checked {new Date(latestScreening!.timestamp).toLocaleDateString('en-GB', { day: 'numeric', month: 'short' })} · Main area:{' '}
+                  {latestScreening!.primaryIndicator}
+                </p>
+              </>
+            ) : (
+              <>
+                <div className="text-4xl font-extrabold mb-2">—</div>
+                <p className="text-xs text-emerald-100/90">Complete a well-being check to see your private result.</p>
+              </>
+            )}
           </div>
-
-          <div className="pt-6">
+          <div className="pt-5">
             <button
               type="button"
               onClick={() => onNavigateTab('wellbeing')}
-              className="w-full sm:w-auto px-4 py-2 bg-[#D1F2E2] hover:bg-[#bbf0d5] text-[#0A5737] text-xs font-bold rounded-lg transition-colors flex items-center justify-center gap-1.5 cursor-pointer"
+              className="px-4 py-2 bg-[#D1F2E2] hover:bg-[#bbf0d5] text-[#0A5737] text-xs font-bold rounded-lg flex items-center gap-1.5"
             >
-              <span>View wellbeing</span>
-              <ChevronRight className="w-3.5 h-3.5" />
+              View details <ChevronRight className="w-3.5 h-3.5" />
             </button>
           </div>
         </div>
       </div>
 
-      {/* 3. Three Bottom Cards (Recommended support, Next appointment, Follow-up) */}
       <div className="grid grid-cols-1 md:grid-cols-3 gap-5">
-        {/* Card 1: Recommended support */}
-        <div className="bg-white rounded-2xl p-5 border border-slate-200/90 shadow-2xs flex flex-col justify-between h-40">
+        <div className="bg-white rounded-2xl p-5 border border-slate-200/90 shadow-2xs flex flex-col justify-between min-h-40">
           <div>
             <div className="w-8 h-8 rounded-lg bg-[#E2F7EC] text-[#0A5737] flex items-center justify-center mb-3">
               <Heart className="w-4 h-4" />
             </div>
             <div className="text-[11px] font-semibold text-slate-400">Recommended support</div>
             <div className="text-sm font-bold text-[#0A2E23] mt-1">
-              {hasScreened ? '4-7-8 Somatic Grounding' : 'Complete screening first'}
+              {!hasScreened
+                ? 'Self-help tools are open to everyone'
+                : latestScreening!.stressBand === 'high'
+                ? 'Talk to a counsellor'
+                : latestScreening!.stressBand === 'moderate'
+                ? 'Counsellor or peer support circle'
+                : 'Self-help tools'}
             </div>
           </div>
-
-          <div>
-            <button
-              type="button"
-              onClick={hasScreened ? () => onNavigateTab('resources') : onStartScreening}
-              className="text-xs font-semibold text-[#0B3B2C] hover:text-[#07291F] flex items-center gap-1 cursor-pointer transition-colors"
-            >
-              <span>{hasScreened ? 'Open tool' : 'Start check-in'}</span>
-              <ArrowRight className="w-3 h-3" />
-            </button>
-          </div>
+          <button
+            type="button"
+            onClick={() => (hasScreened && latestScreening!.stressBand === 'high' ? onBookAppointment() : onNavigateTab('resources'))}
+            className="text-xs font-semibold text-[#0B3B2C] flex items-center gap-1 mt-3"
+          >
+            {hasScreened && latestScreening!.stressBand === 'high' ? 'Book a session' : 'Open resources'} <ArrowRight className="w-3 h-3" />
+          </button>
         </div>
 
-        {/* Card 2: Next appointment */}
-        <div className="bg-white rounded-2xl p-5 border border-slate-200/90 shadow-2xs flex flex-col justify-between h-40">
+        <div className="bg-white rounded-2xl p-5 border border-slate-200/90 shadow-2xs flex flex-col justify-between min-h-40">
           <div>
             <div className="w-8 h-8 rounded-lg bg-[#E2F7EC] text-[#0A5737] flex items-center justify-center mb-3">
               <Calendar className="w-4 h-4" />
             </div>
             <div className="text-[11px] font-semibold text-slate-400">Next appointment</div>
             <div className="text-sm font-bold text-[#0A2E23] mt-1">
-              {nextAppointment ? `${nextAppointment.formattedDate} · ${nextAppointment.modality}` : 'No session booked'}
+              {next ? `${next.formattedDate}, ${next.formattedTime}` : 'No session booked'}
             </div>
+            {next && <div className="text-xs text-slate-500">{next.counsellorName}</div>}
           </div>
-
-          <div>
-            <button
-              type="button"
-              onClick={onBookAppointment}
-              className="text-xs font-semibold text-[#0B3B2C] hover:text-[#07291F] flex items-center gap-1 cursor-pointer transition-colors"
-            >
-              <span>{nextAppointment ? 'Manage session' : 'Book support'}</span>
-              <ArrowRight className="w-3 h-3" />
-            </button>
-          </div>
+          <button
+            type="button"
+            onClick={() => (next ? onNavigateTab('appointments') : onBookAppointment())}
+            className="text-xs font-semibold text-[#0B3B2C] flex items-center gap-1 mt-3"
+          >
+            {next ? 'Manage appointments' : 'Book counselling'} <ArrowRight className="w-3 h-3" />
+          </button>
         </div>
 
-        {/* Card 3: Follow-up */}
-        <div className="bg-white rounded-2xl p-5 border border-slate-200/90 shadow-2xs flex flex-col justify-between h-40">
+        <div className="bg-white rounded-2xl p-5 border border-slate-200/90 shadow-2xs flex flex-col justify-between min-h-40">
           <div>
             <div className="w-8 h-8 rounded-lg bg-[#E2F7EC] text-[#0A5737] flex items-center justify-center mb-3">
-              <RotateCcw className="w-4 h-4" />
+              {awaitingFeedback ? <Star className="w-4 h-4" /> : <RotateCcw className="w-4 h-4" />}
             </div>
-            <div className="text-[11px] font-semibold text-slate-400">Follow-up</div>
+            <div className="text-[11px] font-semibold text-slate-400">{awaitingFeedback ? 'Feedback' : 'Follow-up'}</div>
             <div className="text-sm font-bold text-[#0A2E23] mt-1">
-              {hasScreened ? 'Re-screening scheduled' : 'Begins after support'}
+              {awaitingFeedback
+                ? `How was your session on ${awaitingFeedback.formattedDate}?`
+                : followUp?.followUpRecommended || 'Follow-up appears here after a session'}
             </div>
           </div>
-
-          <div>
-            <button
-              type="button"
-              onClick={() => onNavigateTab('history')}
-              className="text-xs font-semibold text-[#0B3B2C] hover:text-[#07291F] flex items-center gap-1 cursor-pointer transition-colors"
-            >
-              <span>View timeline</span>
-              <ArrowRight className="w-3 h-3" />
-            </button>
-          </div>
+          <button
+            type="button"
+            onClick={() => (awaitingFeedback ? onGiveFeedback(awaitingFeedback) : onNavigateTab('history'))}
+            className="text-xs font-semibold text-[#0B3B2C] flex items-center gap-1 mt-3"
+          >
+            {awaitingFeedback ? 'Rate your session' : 'View timeline'} <ArrowRight className="w-3 h-3" />
+          </button>
         </div>
       </div>
 
-      {/* 4. Connected Journey Pathway Progress Bar */}
       <div className="bg-white rounded-2xl p-6 border border-slate-200/90 shadow-2xs">
         <div className="flex items-center justify-between mb-4">
-          <div className="text-sm font-bold text-[#0A2E23]">Your connected journey</div>
-          <div className="text-xs font-medium text-slate-400">Step 1 of 7</div>
+          <div className="text-sm font-bold text-[#0A2E23]">Your support journey</div>
+          <div className="text-xs font-medium text-slate-400">
+            {currentIndex === -1 ? 'All steps complete' : `Step ${currentIndex + 1} of ${journey.length}`}
+          </div>
         </div>
-
-        <div className="grid grid-cols-2 sm:grid-cols-4 lg:grid-cols-7 gap-2">
-          {[
-            { step: '1', label: 'Registration', status: 'completed' },
-            { step: '2', label: 'Screening', status: hasScreened ? 'completed' : 'current' },
-            { step: '3', label: 'Indicator Profile', status: hasScreened ? 'completed' : 'upcoming' },
-            { step: '4', label: 'Care Pathway', status: 'upcoming' },
-            { step: '5', label: 'Support Session', status: 'upcoming' },
-            { step: '6', label: 'Self-Care Tools', status: 'upcoming' },
-            { step: '7', label: 'Re-Screening', status: 'upcoming' },
-          ].map((item) => (
-            <div
-              key={item.step}
-              className={`p-2.5 rounded-lg border text-center transition-colors ${
-                item.status === 'completed'
+        <ol className="grid grid-cols-2 sm:grid-cols-4 lg:grid-cols-7 gap-2">
+          {journey.map((item, i) => (
+            <li
+              key={item.label}
+              className={`p-2.5 rounded-lg border text-center ${
+                item.done
                   ? 'bg-emerald-50/80 border-emerald-200 text-emerald-800'
-                  : item.status === 'current'
-                  ? 'bg-[#0B3B2C] border-[#0B3B2C] text-white shadow-2xs'
+                  : i === currentIndex
+                  ? 'bg-[#0B3B2C] border-[#0B3B2C] text-white'
                   : 'bg-slate-50 border-slate-200 text-slate-500'
               }`}
             >
-              <div className="text-[10px] font-bold uppercase opacity-80">Step {item.step}</div>
-              <div className="text-xs font-semibold mt-0.5 truncate">{item.label}</div>
-            </div>
+              <div className="text-[10px] font-bold uppercase opacity-80">Step {i + 1}</div>
+              <div className="text-xs font-semibold mt-0.5">{item.label}</div>
+            </li>
           ))}
-        </div>
+        </ol>
+        <p className="text-[11px] text-slate-400 mt-3">
+          The model supports screening only. Qualified counsellors remain responsible for counselling and any intervention.
+        </p>
       </div>
     </div>
   );

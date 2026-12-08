@@ -4,6 +4,8 @@
 
 [env]
   [env.production]
+    # Netlify only hosts the static frontend. Point it at the deployed API server
+    # (e.g. the Railway service), which must be running separately.
     VITE_API_URL = "https://your-api-domain.com"
 
 [[redirects]]

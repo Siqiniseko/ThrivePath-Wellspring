@@ -1,17 +1,6 @@
-import React, { useState, useEffect } from 'react';
+import React, { useEffect, useState } from 'react';
 import type { DatasetScreeningInput, ScreeningRecord } from '../types/index.ts';
-import {
-  X,
-  ArrowRight,
-  ArrowLeft,
-  Check,
-  CheckCircle2,
-  ShieldCheck,
-  Loader2,
-  Heart,
-  Calendar,
-  Sparkles,
-} from 'lucide-react';
+import { X, ArrowRight, ArrowLeft, Check, ShieldCheck, Loader2, Heart, Calendar, AlertTriangle, TrendingDown, TrendingUp } from 'lucide-react';
 
 interface WellbeingScreeningModalProps {
   isOpen: boolean;
@@ -19,83 +8,192 @@ interface WellbeingScreeningModalProps {
   onSubmit: (input: DatasetScreeningInput) => Promise<ScreeningRecord>;
   onBookCounselling: () => void;
   onExploreResources: () => void;
-  initialInput?: DatasetScreeningInput;
   onOpenPrivacy?: () => void;
   onOpenCrisis?: () => void;
   onOpenMLInfo?: () => void;
+  isRegistration?: boolean;
 }
 
-interface StepQuestion {
-  stepNumber: number;
-  category: string;
+type Field = Exclude<keyof DatasetScreeningInput, 'feelingText'>;
+
+interface Question {
+  field: Field;
   question: string;
-  field: keyof DatasetScreeningInput;
   options: { label: string; value: number }[];
 }
 
-const QUESTIONS: StepQuestion[] = [
+interface Section {
+  title: string;
+  intro: string;
+  questions: Question[];
+}
+
+/**
+ * Questionnaire grouped into the four domains used in the research paper.
+ * Each answer maps to a value on the scale of the training dataset.
+ */
+const SECTIONS: Section[] = [
   {
-    stepNumber: 1,
-    category: 'Sleep & rest',
-    question: 'On average, how many hours of restful sleep do you get each night?',
-    field: 'sleepHours',
-    options: [
-      { label: 'Less than 5 hours', value: 4 },
-      { label: '5 to 6 hours', value: 6 },
-      { label: '7 to 8 hours', value: 8 },
-      { label: '9 hours or more', value: 9 },
+    title: 'Personal well-being',
+    intro: 'Think about the last two weeks.',
+    questions: [
+      {
+        field: 'sleepHours',
+        question: 'How many hours do you usually sleep at night?',
+        options: [
+          { label: 'Less than 5 hours', value: 4.5 },
+          { label: '5 to 6 hours', value: 5.5 },
+          { label: '6 to 7 hours', value: 6.5 },
+          { label: '7 to 8 hours', value: 7.5 },
+          { label: 'More than 8 hours', value: 8.5 },
+        ],
+      },
+      {
+        field: 'anxietyLevel',
+        question: 'How often have you felt nervous, anxious or unable to stop worrying?',
+        options: [
+          { label: 'Rarely or never', value: 2 },
+          { label: 'Some days', value: 4 },
+          { label: 'More than half the days', value: 6 },
+          { label: 'Nearly every day', value: 8 },
+        ],
+      },
+      {
+        field: 'physicalExercise',
+        question: 'Do you do some physical activity (walking, sport, gym) most weeks?',
+        options: [
+          { label: 'Yes', value: 1 },
+          { label: 'No', value: 0 },
+        ],
+      },
     ],
   },
   {
-    stepNumber: 2,
-    category: 'Academic life',
-    question: 'How often do you feel overwhelmed by your academic workload?',
-    field: 'assignmentLoad',
-    options: [
-      { label: 'Never', value: 2 },
-      { label: 'Rarely', value: 4 },
-      { label: 'Sometimes', value: 6 },
-      { label: 'Often', value: 8 },
-      { label: 'Very often', value: 10 },
+    title: 'Academic and campus life',
+    intro: 'About your studies this term.',
+    questions: [
+      {
+        field: 'studyHours',
+        question: 'On a typical day, how many hours do you spend studying outside lectures?',
+        options: [
+          { label: 'Less than 3 hours', value: 2.5 },
+          { label: '3 to 5 hours', value: 4 },
+          { label: '5 to 7 hours', value: 6 },
+          { label: '7 to 9 hours', value: 8 },
+          { label: 'More than 9 hours', value: 10 },
+        ],
+      },
+      {
+        field: 'classAttendance',
+        question: 'How many of your classes have you been able to attend?',
+        options: [
+          { label: 'Almost all (90% or more)', value: 95 },
+          { label: 'Most (75–90%)', value: 82 },
+          { label: 'About two-thirds (60–75%)', value: 68 },
+          { label: 'Less than 60%', value: 52 },
+        ],
+      },
+      {
+        field: 'examFrequency',
+        question: 'How often do you have tests or exams at the moment?',
+        options: [
+          { label: 'Rarely', value: 2 },
+          { label: 'Every few weeks', value: 4 },
+          { label: 'Most weeks', value: 6 },
+          { label: 'Every week or more', value: 8 },
+        ],
+      },
+      {
+        field: 'assignmentLoad',
+        question: 'How would you describe your assignment and project load?',
+        options: [
+          { label: 'Light', value: 2 },
+          { label: 'Manageable', value: 4 },
+          { label: 'Heavy', value: 6 },
+          { label: 'Overwhelming', value: 8 },
+        ],
+      },
     ],
   },
   {
-    stepNumber: 3,
-    category: 'Exam & test frequency',
-    question: 'How frequent are exams, tests, and major deadlines across your current modules?',
-    field: 'examFrequency',
-    options: [
-      { label: 'Rare or low frequency', value: 2 },
-      { label: 'Moderate (every 2–3 weeks)', value: 5 },
-      { label: 'Frequent (weekly assessments)', value: 8 },
-      { label: 'Continuous intense testing', value: 9 },
+    title: 'Daily environment',
+    intro: 'About your daily routine.',
+    questions: [
+      {
+        field: 'screenTime',
+        question: 'How many hours a day do you spend on screens (phone, laptop, TV) in total?',
+        options: [
+          { label: 'Less than 3 hours', value: 2.5 },
+          { label: '3 to 5 hours', value: 4 },
+          { label: '5 to 7 hours', value: 6 },
+          { label: '7 to 9 hours', value: 8 },
+          { label: 'More than 9 hours', value: 10 },
+        ],
+      },
+      {
+        field: 'socialMediaUse',
+        question: 'How much of that time is on social media?',
+        options: [
+          { label: 'Less than 1 hour', value: 0.8 },
+          { label: '1 to 3 hours', value: 2 },
+          { label: '3 to 5 hours', value: 4 },
+          { label: 'More than 5 hours', value: 6 },
+        ],
+      },
     ],
   },
   {
-    stepNumber: 4,
-    category: 'Social & family support',
-    question: 'How supported do you feel by family, friends, or campus peers when facing difficulties?',
-    field: 'familySupport',
-    options: [
-      { label: 'Very little support', value: 2 },
-      { label: 'Some support available', value: 4 },
-      { label: 'Good supportive network', value: 7 },
-      { label: 'Strong, reliable support', value: 9 },
-    ],
-  },
-  {
-    stepNumber: 5,
-    category: 'Screen time & reflections',
-    question: 'How many hours per day do you spend on digital screens outside of lecture coursework?',
-    field: 'screenTime',
-    options: [
-      { label: 'Under 3 hours', value: 3 },
-      { label: '4 to 6 hours', value: 5 },
-      { label: '7 to 8 hours', value: 7 },
-      { label: 'Over 8 hours', value: 9 },
+    title: 'Social well-being',
+    intro: 'About the people around you.',
+    questions: [
+      {
+        field: 'familySupport',
+        question: 'How supported do you feel by your family or the people close to you?',
+        options: [
+          { label: 'Very little support', value: 2 },
+          { label: 'Some support', value: 4 },
+          { label: 'Good support', value: 6 },
+          { label: 'Strong, reliable support', value: 8 },
+        ],
+      },
+      {
+        field: 'peerPressure',
+        question: 'How much pressure do you feel to keep up with or compare yourself to other students?',
+        options: [
+          { label: 'Not at all', value: 2 },
+          { label: 'A little', value: 4 },
+          { label: 'Quite a lot', value: 6 },
+          { label: 'Very much', value: 8 },
+        ],
+      },
     ],
   },
 ];
+
+const ALL_FIELDS = SECTIONS.flatMap((s) => s.questions.map((q) => q.field));
+
+const BAND_UI: Record<string, { label: string; cls: string; text: string }> = {
+  low: {
+    label: 'LOW STRESS INDICATOR',
+    cls: 'bg-emerald-100 text-[#15803D] border-emerald-200',
+    text: 'Your responses do not currently suggest a high level of stress. You can still use any university support at any time.',
+  },
+  moderate: {
+    label: 'MEDIUM STRESS INDICATOR',
+    cls: 'bg-amber-100 text-[#B45309] border-amber-200',
+    text: 'Your responses suggest you may be under some pressure. Support is available, and talking to someone early can help.',
+  },
+  high: {
+    label: 'HIGH STRESS INDICATOR',
+    cls: 'bg-rose-100 text-[#B91C1C] border-rose-200',
+    text: 'Your responses suggest you are under a lot of pressure right now. We recommend talking to a university counsellor. You do not have to manage this alone.',
+  },
+  neutral: {
+    label: 'CHECK-IN RECORDED',
+    cls: 'bg-blue-100 text-[#1D4ED8] border-blue-200',
+    text: 'Your responses were recorded, but an automatic result is not available right now. All support services remain open to you.',
+  },
+};
 
 export const WellbeingScreeningModal: React.FC<WellbeingScreeningModalProps> = ({
   isOpen,
@@ -103,499 +201,326 @@ export const WellbeingScreeningModal: React.FC<WellbeingScreeningModalProps> = (
   onSubmit,
   onBookCounselling,
   onExploreResources,
-  initialInput,
   onOpenPrivacy,
   onOpenCrisis,
   onOpenMLInfo,
+  isRegistration,
 }) => {
-  const [currentStepIndex, setCurrentStepIndex] = useState(0);
-  const [responses, setResponses] = useState<DatasetScreeningInput>({
-    studyHours: initialInput?.studyHours || 7,
-    classAttendance: initialInput?.classAttendance || 88,
-    examFrequency: initialInput?.examFrequency || 6,
-    assignmentLoad: initialInput?.assignmentLoad || 6,
-    sleepHours: initialInput?.sleepHours || 6,
-    physicalExercise: initialInput?.physicalExercise ?? true,
-    screenTime: initialInput?.screenTime || 6,
-    socialMediaUse: initialInput?.socialMediaUse || 4,
-    familySupport: initialInput?.familySupport || 6,
-    peerPressure: initialInput?.peerPressure || 5,
-    anxietyLevel: initialInput?.anxietyLevel || 5,
-    feelingText: initialInput?.feelingText || '',
-  });
-
-  const [optionalNote, setOptionalNote] = useState(initialInput?.feelingText || '');
-  const [stage, setStage] = useState<'questions' | 'processing' | 'result'>('questions');
-  const [submittedRecord, setSubmittedRecord] = useState<ScreeningRecord | null>(null);
-  const [processingCheckmarks, setProcessingCheckmarks] = useState({
-    received: false,
-    completed: false,
-    options: false,
-  });
+  const [sectionIndex, setSectionIndex] = useState(0);
+  const [answers, setAnswers] = useState<Partial<Record<Field, number>>>({});
+  const [note, setNote] = useState('');
+  const [stage, setStage] = useState<'intro' | 'questions' | 'note' | 'processing' | 'result'>('intro');
+  const [record, setRecord] = useState<ScreeningRecord | null>(null);
+  const [submitError, setSubmitError] = useState<string | null>(null);
 
   useEffect(() => {
     if (isOpen) {
-      setStage('questions');
-      setCurrentStepIndex(0);
-      setSubmittedRecord(null);
+      setStage('intro');
+      setSectionIndex(0);
+      setAnswers({});
+      setNote('');
+      setRecord(null);
+      setSubmitError(null);
     }
   }, [isOpen]);
 
   if (!isOpen) return null;
 
-  const currentQ = QUESTIONS[currentStepIndex];
-  const isLastQuestion = currentStepIndex === QUESTIONS.length - 1;
+  const section = SECTIONS[sectionIndex];
+  const sectionComplete = section.questions.every((q) => answers[q.field] !== undefined);
+  const answeredCount = ALL_FIELDS.filter((f) => answers[f] !== undefined).length;
 
-  const handleSelectOption = (value: number) => {
-    if (!currentQ) return;
-    setResponses((prev) => ({
-      ...prev,
-      [currentQ.field]: value,
-    }));
-  };
-
-  const handleNext = async () => {
-    if (currentStepIndex < QUESTIONS.length - 1) {
-      setCurrentStepIndex((prev) => prev + 1);
-    } else {
-      // Complete questionnaire -> Short calm ML transition
-      setStage('processing');
-      setProcessingCheckmarks({ received: false, completed: false, options: false });
-
-      // Run actual backend submission
-      const payload: DatasetScreeningInput = {
-        ...responses,
-        feelingText: optionalNote.trim() || undefined,
-      };
-
-      // Sequential checkmarks for 1.8 seconds (Section 16: "approximately 1–3 seconds")
-      setTimeout(() => {
-        setProcessingCheckmarks((p) => ({ ...p, received: true }));
-      }, 500);
-
-      setTimeout(() => {
-        setProcessingCheckmarks((p) => ({ ...p, completed: true }));
-      }, 1000);
-
-      setTimeout(() => {
-        setProcessingCheckmarks((p) => ({ ...p, options: true }));
-      }, 1500);
-
-      try {
-        const record = await onSubmit(payload);
-        setSubmittedRecord(record);
-        setTimeout(() => {
-          setStage('result');
-        }, 1800);
-      } catch (err) {
-        // Clinical Safety: Provide neutral output when the ML model fails
-        const neutralFallbackRecord: ScreeningRecord = {
-          id: `scr_neutral_fallback_${Date.now()}`,
-          studentId: 'usr_student_01',
-          studentName: 'Student',
-          timestamp: new Date().toISOString(),
-          termWeek: 8,
-          input: payload,
-          rawScore: 10,
-          pulseScore: 50,
-          stressBand: 'neutral' as any,
-          primaryIndicator: 'General Well-Being Check',
-          aiAnalysis: {
-            clinicalSummary:
-              'Your check-in responses have been recorded safely. University support services, self-guided toolkits, and confidential counselling remain completely accessible to you.',
-            identifiedTriggers: [],
-            protectiveFactors: ['Proactive well-being check-in'],
-            recommendedPathway: 'self_guided',
-            actionItems: [
-              'Explore self-guided student well-being toolkit',
-              'Speak with a qualified university counsellor if desired',
-              'Check in again anytime',
-            ],
-          },
-        };
-        setSubmittedRecord(neutralFallbackRecord);
-        setTimeout(() => {
-          setStage('result');
-        }, 1800);
-      }
+  const submit = async () => {
+    setStage('processing');
+    setSubmitError(null);
+    const payload = {
+      ...Object.fromEntries(ALL_FIELDS.map((f) => [f, answers[f]])),
+      physicalExercise: answers.physicalExercise === 1,
+      feelingText: note.trim() || undefined,
+    } as DatasetScreeningInput;
+    try {
+      const [rec] = await Promise.all([onSubmit(payload), new Promise((r) => setTimeout(r, 900))]);
+      setRecord(rec);
+      setStage('result');
+    } catch (err: any) {
+      setSubmitError(err?.message || 'Your answers could not be submitted.');
+      setStage('note');
     }
   };
 
-  const handleBack = () => {
-    if (currentStepIndex > 0) {
-      setCurrentStepIndex((prev) => prev - 1);
-    }
-  };
-
-  const isCurrentAnswered = currentQ ? responses[currentQ.field] !== undefined : false;
+  const band = BAND_UI[record?.stressBand || 'neutral'];
 
   return (
-    <div className="fixed inset-0 z-50 flex items-center justify-center bg-slate-900/50 backdrop-blur-xs p-4">
-      <div className="bg-white rounded-2xl shadow-xl border border-slate-200 w-full max-w-xl overflow-hidden flex flex-col max-h-[90vh]">
-        {/* ========================================================= */}
-        {/* Modal Top Bar */}
-        {/* ========================================================= */}
+    <div className="fixed inset-0 z-50 flex items-center justify-center bg-slate-900/50 backdrop-blur-xs p-4" role="dialog" aria-modal="true" aria-label="Well-being check">
+      <div className="bg-white rounded-2xl shadow-xl border border-slate-200 w-full max-w-xl overflow-hidden flex flex-col max-h-[92vh]">
         <div className="flex items-center justify-between px-6 py-4 border-b border-slate-100 bg-[#F8FAFC]">
-          <div className="flex items-center gap-2">
-            <span className="text-xs font-semibold text-[#173B57] uppercase tracking-wider">
-              Student Well-Being
-            </span>
-          </div>
-
-          <button
-            type="button"
-            onClick={onClose}
-            className="p-1 rounded-lg text-[#64748B] hover:text-[#172033] hover:bg-slate-200/60 transition-colors"
-            title="Close"
-          >
+          <span className="text-xs font-semibold text-[#173B57] uppercase tracking-wider">
+            {isRegistration ? 'Registration · Well-being check (optional)' : 'Well-being check'}
+          </span>
+          <button type="button" onClick={onClose} aria-label="Close" className="p-1 rounded-lg text-[#64748B] hover:text-[#172033] hover:bg-slate-200/60">
             <X className="w-5 h-5" />
           </button>
         </div>
 
-        {/* ========================================================= */}
-        {/* STAGE 1: QUESTIONS */}
-        {/* ========================================================= */}
-        {stage === 'questions' && (
-          <div className="p-6 sm:p-8 overflow-y-auto space-y-6">
-            {/* Top Reassuring Header (Section 13 & 47.B) */}
-            <div className="space-y-3 pb-2 border-b border-slate-100">
-              <div>
-                <h2 className="text-2xl font-bold font-heading text-[#172033]">
-                  Well-being check
-                </h2>
-                <p className="text-sm text-[#64748B] mt-0.5">
-                  This takes about 3–5 minutes. Your answers help us understand what support may be useful for you.
-                </p>
-              </div>
+        {/* Crisis link is reachable at every stage */}
+        {onOpenCrisis && stage !== 'result' && (
+          <div className="px-6 py-2 bg-rose-50/70 border-b border-rose-100 text-[11px] text-rose-900 flex items-center justify-between">
+            <span>Need help right now?</span>
+            <button type="button" onClick={onOpenCrisis} className="font-semibold text-[#DC2626] hover:underline">
+              24-hour crisis line 0800 567 567 →
+            </button>
+          </div>
+        )}
 
-              {/* Section 47.B: Student-Facing Disclaimer & Privacy Link */}
-              <div className="p-3.5 rounded-2xl bg-blue-50/70 border border-blue-100/80 space-y-1.5">
-                <div className="text-xs font-bold text-[#173B57] flex items-center gap-1.5">
-                  <ShieldCheck className="w-4 h-4 text-[#2563EB]" />
-                  <span>About this screening</span>
-                </div>
-                <p className="text-xs text-[#172033]/90 leading-relaxed">
-                  This screening is designed to identify potential well-being and stress indicators and help connect you with appropriate university support. It is not a medical diagnosis and does not replace professional assessment.
-                </p>
-                <div className="pt-0.5 flex items-center justify-between">
-                  <button
-                    type="button"
-                    onClick={onOpenPrivacy}
-                    className="text-xs font-semibold text-[#2563EB] hover:underline cursor-pointer"
-                  >
-                    Learn about privacy & screening →
+        {stage === 'intro' && (
+          <div className="p-6 sm:p-8 overflow-y-auto space-y-5">
+            <div>
+              <h2 className="text-2xl font-bold font-heading text-[#172033]">Well-being check</h2>
+              <p className="text-sm text-[#64748B] mt-1">11 short questions in four parts. It takes about 3 minutes.</p>
+            </div>
+            <div className="p-4 rounded-2xl bg-blue-50/70 border border-blue-100 space-y-2 text-xs text-[#172033] leading-relaxed">
+              <div className="font-bold text-[#173B57] flex items-center gap-1.5">
+                <ShieldCheck className="w-4 h-4 text-[#2563EB]" /> Before you start
+              </div>
+              <ul className="list-disc pl-4 space-y-1">
+                <li>This is a screening tool that estimates your stress level as Low, Medium or High. It is not a diagnosis.</li>
+                <li>A machine-learning model trained on 3,000 student responses makes the estimate. A counsellor, not the model, decides on any care.</li>
+                <li>Your answers are confidential. Only you and a counsellor you book with can see them.</li>
+                <li>Taking part is voluntary and never affects your registration or academic record.</li>
+              </ul>
+              <div className="flex gap-4 pt-1">
+                {onOpenPrivacy && (
+                  <button type="button" onClick={onOpenPrivacy} className="font-semibold text-[#2563EB] hover:underline">
+                    Privacy & safety
                   </button>
-                  {onOpenMLInfo && (
-                    <button
-                      type="button"
-                      onClick={onOpenMLInfo}
-                      className="text-[11px] font-medium text-[#64748B] hover:text-[#173B57] cursor-pointer"
-                    >
-                      Inspect ML validation data
-                    </button>
-                  )}
-                </div>
-                {onOpenCrisis && (
-                  <div className="pt-2 text-[11px] text-[#64748B] flex items-center justify-between border-t border-blue-100/60">
-                    <span>Need immediate crisis support right now?</span>
-                    <button
-                      type="button"
-                      onClick={onOpenCrisis}
-                      className="text-[#DC2626] font-semibold hover:underline cursor-pointer"
-                    >
-                      24/7 Helpline (0800 567 567) →
-                    </button>
-                  </div>
+                )}
+                {onOpenMLInfo && (
+                  <button type="button" onClick={onOpenMLInfo} className="font-semibold text-[#2563EB] hover:underline">
+                    How the model works
+                  </button>
                 )}
               </div>
             </div>
-
-            {/* Progress indicator (Section 14) */}
-            <div className="space-y-2">
-              <div className="flex items-center justify-between text-xs font-semibold text-[#64748B]">
-                <span className="text-[#173B57]">{currentQ.category}</span>
-                <span>
-                  Step {currentQ.stepNumber} of {QUESTIONS.length}
-                </span>
-              </div>
-
-              {/* Progress bar track */}
-              <div className="w-full bg-slate-100 h-2 rounded-full overflow-hidden">
-                <div
-                  className="bg-[#2563EB] h-full rounded-full transition-all duration-300"
-                  style={{ width: `${(currentQ.stepNumber / QUESTIONS.length) * 100}%` }}
-                />
-              </div>
-            </div>
-
-            {/* Question Text */}
-            <div className="pt-2">
-              <h3 className="text-lg sm:text-xl font-bold font-heading text-[#172033] leading-snug">
-                {currentQ.question}
-              </h3>
-            </div>
-
-            {/* Large Clickable Answer Cards (Section 13) */}
-            <div className="space-y-3 pt-1">
-              {currentQ.options.map((opt) => {
-                const isSelected = responses[currentQ.field] === opt.value;
-                return (
-                  <button
-                    key={opt.label}
-                    type="button"
-                    onClick={() => handleSelectOption(opt.value)}
-                    className={`w-full text-left p-4 rounded-xl border text-sm font-medium transition-all flex items-center justify-between min-h-[52px] ${
-                      isSelected
-                        ? 'border-[#2563EB] bg-blue-50/70 text-[#173B57] shadow-xs ring-1 ring-[#2563EB]'
-                        : 'border-slate-200 bg-white text-[#172033] hover:border-slate-300 hover:bg-slate-50'
-                    }`}
-                  >
-                    <span>{opt.label}</span>
-                    <div
-                      className={`w-5 h-5 rounded-full border flex items-center justify-center shrink-0 transition-colors ${
-                        isSelected
-                          ? 'border-[#2563EB] bg-[#2563EB] text-white'
-                          : 'border-slate-300 bg-white'
-                      }`}
-                    >
-                      {isSelected && <Check className="w-3 h-3 stroke-[3]" />}
-                    </div>
-                  </button>
-                );
-              })}
-            </div>
-
-            {/* Optional feeling text on Step 5 */}
-            {isLastQuestion && (
-              <div className="pt-2 space-y-2">
-                <label className="block text-xs font-semibold text-[#172033]">
-                  Is there anything specific on your mind? <span className="text-[#64748B] font-normal">(Optional)</span>
-                </label>
-                <textarea
-                  value={optionalNote}
-                  onChange={(e) => setOptionalNote(e.target.value)}
-                  placeholder="e.g. feeling the pressure of upcoming assignments and practical labs..."
-                  rows={3}
-                  className="w-full text-sm p-3.5 rounded-xl border border-slate-200 focus:outline-none focus:ring-2 focus:ring-[#2563EB] focus:border-transparent text-[#172033] placeholder:text-slate-400"
-                />
-              </div>
-            )}
-
-            {/* Bottom Navigation Buttons (Section 14: Back & Continue) */}
-            <div className="pt-4 border-t border-slate-100 flex items-center justify-between">
-              {currentStepIndex > 0 ? (
-                <button
-                  type="button"
-                  onClick={handleBack}
-                  className="px-5 py-2.5 rounded-xl border border-slate-200 text-sm font-medium text-[#172033] hover:bg-slate-50 transition-colors flex items-center gap-1.5"
-                >
-                  <ArrowLeft className="w-4 h-4" />
-                  <span>Back</span>
-                </button>
-              ) : (
-                <div />
-              )}
-
+            <div className="flex justify-between items-center pt-2">
+              <button type="button" onClick={onClose} className="text-xs text-[#64748B] hover:text-[#172033]">
+                {isRegistration ? 'Skip for now' : 'Not now'}
+              </button>
               <button
                 type="button"
-                onClick={handleNext}
-                disabled={!isCurrentAnswered}
-                className="px-6 py-2.5 bg-[#2563EB] hover:bg-blue-700 disabled:opacity-50 disabled:cursor-not-allowed text-white text-sm font-semibold rounded-xl shadow-xs transition-colors flex items-center gap-1.5 cursor-pointer"
+                onClick={() => setStage('questions')}
+                className="px-6 py-2.5 bg-[#2563EB] hover:bg-blue-700 text-white text-sm font-semibold rounded-xl flex items-center gap-1.5"
               >
-                <span>{isLastQuestion ? 'Review result' : 'Continue'}</span>
-                <ArrowRight className="w-4 h-4" />
+                Start <ArrowRight className="w-4 h-4" />
               </button>
             </div>
           </div>
         )}
 
-        {/* ========================================================= */}
-        {/* STAGE 2: ML PROCESSING (Section 16: 1–3s transition) */}
-        {/* ========================================================= */}
-        {stage === 'processing' && (
-          <div className="p-8 sm:p-12 text-center space-y-6">
-            <div className="w-12 h-12 rounded-2xl bg-blue-50 text-[#2563EB] flex items-center justify-center mx-auto">
-              <Loader2 className="w-6 h-6 animate-spin" />
+        {stage === 'questions' && (
+          <div className="p-6 sm:p-8 overflow-y-auto space-y-6">
+            <div className="space-y-2">
+              <div className="flex items-center justify-between text-xs font-semibold text-[#64748B]">
+                <span className="text-[#173B57]">
+                  Part {sectionIndex + 1} of {SECTIONS.length}: {section.title}
+                </span>
+                <span>
+                  {answeredCount}/{ALL_FIELDS.length} answered
+                </span>
+              </div>
+              <div className="w-full bg-slate-100 h-2 rounded-full overflow-hidden">
+                <div className="bg-[#2563EB] h-full rounded-full transition-all duration-300" style={{ width: `${(answeredCount / ALL_FIELDS.length) * 100}%` }} />
+              </div>
+              <p className="text-xs text-[#64748B]">{section.intro}</p>
             </div>
 
-            <div className="space-y-1">
-              <h3 className="text-xl font-bold font-heading text-[#172033]">
-                Reviewing your responses...
-              </h3>
-              <p className="text-xs text-[#64748B]">
-                Evaluating patterns with university well-being model
-              </p>
-            </div>
+            {section.questions.map((q) => (
+              <fieldset key={q.field} className="space-y-2">
+                <legend className="text-sm font-bold text-[#172033] mb-2 leading-snug">{q.question}</legend>
+                <div className={`grid gap-2 ${q.options.length === 2 ? 'grid-cols-2' : 'grid-cols-1 sm:grid-cols-2'}`}>
+                  {q.options.map((opt) => {
+                    const selected = answers[q.field] === opt.value;
+                    return (
+                      <button
+                        key={opt.label}
+                        type="button"
+                        aria-pressed={selected}
+                        onClick={() => setAnswers((a) => ({ ...a, [q.field]: opt.value }))}
+                        className={`text-left px-3.5 py-2.5 rounded-xl border text-sm transition-all flex items-center justify-between gap-2 ${
+                          selected
+                            ? 'border-[#2563EB] bg-blue-50/70 text-[#173B57] ring-1 ring-[#2563EB] font-semibold'
+                            : 'border-slate-200 bg-white text-[#172033] hover:border-slate-300 hover:bg-slate-50'
+                        }`}
+                      >
+                        <span>{opt.label}</span>
+                        {selected && <Check className="w-4 h-4 text-[#2563EB] shrink-0" />}
+                      </button>
+                    );
+                  })}
+                </div>
+              </fieldset>
+            ))}
 
-            {/* Three concise checkmarks */}
-            <div className="max-w-xs mx-auto text-left space-y-3 pt-2 text-sm text-[#172033]">
-              <div
-                className={`flex items-center gap-2.5 transition-opacity duration-300 ${
-                  processingCheckmarks.received ? 'opacity-100 text-[#16A34A]' : 'opacity-30'
-                }`}
+            <div className="pt-4 border-t border-slate-100 flex items-center justify-between">
+              <button
+                type="button"
+                onClick={() => (sectionIndex === 0 ? setStage('intro') : setSectionIndex((i) => i - 1))}
+                className="px-4 py-2.5 rounded-xl border border-slate-200 text-sm font-medium text-[#172033] hover:bg-slate-50 flex items-center gap-1.5"
               >
-                <CheckCircle2 className="w-4 h-4" />
-                <span className="text-xs font-semibold text-[#172033]">Responses received</span>
-              </div>
-
-              <div
-                className={`flex items-center gap-2.5 transition-opacity duration-300 ${
-                  processingCheckmarks.completed ? 'opacity-100 text-[#16A34A]' : 'opacity-30'
-                }`}
+                <ArrowLeft className="w-4 h-4" /> Back
+              </button>
+              <button
+                type="button"
+                disabled={!sectionComplete}
+                onClick={() => (sectionIndex < SECTIONS.length - 1 ? setSectionIndex((i) => i + 1) : setStage('note'))}
+                className="px-6 py-2.5 bg-[#2563EB] hover:bg-blue-700 disabled:opacity-50 disabled:cursor-not-allowed text-white text-sm font-semibold rounded-xl flex items-center gap-1.5"
               >
-                <CheckCircle2 className="w-4 h-4" />
-                <span className="text-xs font-semibold text-[#172033]">Screening completed</span>
-              </div>
-
-              <div
-                className={`flex items-center gap-2.5 transition-opacity duration-300 ${
-                  processingCheckmarks.options ? 'opacity-100 text-[#16A34A]' : 'opacity-30'
-                }`}
-              >
-                <CheckCircle2 className="w-4 h-4" />
-                <span className="text-xs font-semibold text-[#172033]">Preparing your support options</span>
-              </div>
+                Continue <ArrowRight className="w-4 h-4" />
+              </button>
             </div>
           </div>
         )}
 
-        {/* ========================================================= */}
-        {/* STAGE 3: RESULT SCREEN (Sections 17, 18, 19, & 47) */}
-        {/* ========================================================= */}
-        {stage === 'result' && (
-          <div className="p-6 sm:p-8 overflow-y-auto space-y-6">
-            <div className="text-center space-y-3">
-              <div className="text-xs font-semibold uppercase tracking-wider text-[#64748B]">
-                Your screening result
-              </div>
-
-              {/* Band Label (Sections 18 & 19 & 47.A: Stress Indicator, not diagnosis) */}
-              {submittedRecord?.stressBand === 'low' ? (
-                <div className="inline-block px-4 py-1.5 rounded-full text-sm font-bold bg-emerald-100 text-[#16A34A] border border-emerald-200">
-                  LOW / MILD STRESS INDICATOR
-                </div>
-              ) : submittedRecord?.stressBand === 'neutral' ? (
-                <div className="inline-block px-4 py-1.5 rounded-full text-sm font-bold bg-blue-100 text-[#2563EB] border border-blue-200">
-                  WELL-BEING SCREENING / SUPPORT READY
-                </div>
-              ) : (
-                <div className="inline-block px-4 py-1.5 rounded-full text-sm font-bold bg-amber-100 text-[#F59E0B] border border-amber-200">
-                  MODERATE / HIGH STRESS INDICATOR
-                </div>
-              )}
-
-              {/* Result explanation text using Section 47.F & 47.G certified copy */}
-              {submittedRecord?.stressBand === 'low' ? (
-                <p className="text-base text-[#172033] max-w-md mx-auto leading-relaxed">
-                  Your responses do not currently indicate a high level of concern based on this screening. If you are experiencing difficulties, you can still access university support.
-                </p>
-              ) : submittedRecord?.stressBand === 'neutral' ? (
-                <p className="text-base text-[#172033] max-w-md mx-auto leading-relaxed">
-                  Your responses have been recorded safely. Even if automated scoring is unavailable, all university well-being resources, support toolkits, and confidential counselling remain completely accessible to you.
-                </p>
-              ) : (
-                <p className="text-base text-[#172033] max-w-md mx-auto leading-relaxed">
-                  Your responses indicate that additional support may be helpful. You can speak with a qualified university counsellor.
-                </p>
-              )}
+        {stage === 'note' && (
+          <div className="p-6 sm:p-8 overflow-y-auto space-y-5">
+            <div>
+              <h3 className="text-lg font-bold font-heading text-[#172033]">Anything else on your mind?</h3>
+              <p className="text-xs text-[#64748B] mt-1">Optional. This is only shared with a counsellor if you book a session.</p>
             </div>
-
-            {/* Section 47.F: Accessible Emergency Support Options in All Scenarios */}
-            {submittedRecord?.stressBand === 'high' || submittedRecord?.stressBand === 'moderate' ? (
-              <div className="p-4 rounded-2xl bg-rose-50 border border-rose-200/80 space-y-1.5 text-xs text-rose-950">
-                <div className="font-bold text-[#DC2626] flex items-center justify-between">
-                  <span>Need immediate help?</span>
-                  {onOpenCrisis && (
-                    <button
-                      type="button"
-                      onClick={onOpenCrisis}
-                      className="text-xs text-[#DC2626] underline font-semibold cursor-pointer"
-                    >
-                      Emergency Contacts →
-                    </button>
-                  )}
-                </div>
-                <p className="text-[11px] leading-relaxed">
-                  If you are in immediate danger or experiencing an acute crisis, contact your local emergency service or the university's designated toll-free helpline (SADAG: 0800 567 567 / Emergency: 10111).
-                </p>
+            <textarea
+              value={note}
+              onChange={(e) => setNote(e.target.value)}
+              rows={4}
+              maxLength={2000}
+              placeholder="e.g. worried about upcoming tests and money for transport…"
+              className="w-full text-sm p-3.5 rounded-xl border border-slate-200 focus:outline-none focus:ring-2 focus:ring-[#2563EB] text-[#172033]"
+            />
+            {submitError && (
+              <div role="alert" className="p-3 rounded-xl bg-rose-50 border border-rose-200 text-xs text-[#DC2626]">
+                {submitError} Your answers are still here, so you can try again.
               </div>
-            ) : (
-              <div className="p-3.5 rounded-2xl bg-slate-50 border border-slate-200 text-xs text-slate-700 flex items-center justify-between">
-                <div className="flex items-center gap-2">
-                  <span className="text-[11px] text-[#64748B]">Need immediate support or 24/7 crisis guidance?</span>
+            )}
+            <div className="pt-2 flex items-center justify-between border-t border-slate-100">
+              <button
+                type="button"
+                onClick={() => setStage('questions')}
+                className="px-4 py-2.5 rounded-xl border border-slate-200 text-sm font-medium text-[#172033] hover:bg-slate-50 flex items-center gap-1.5"
+              >
+                <ArrowLeft className="w-4 h-4" /> Back
+              </button>
+              <button type="button" onClick={submit} className="px-6 py-2.5 bg-[#2563EB] hover:bg-blue-700 text-white text-sm font-semibold rounded-xl">
+                See my result
+              </button>
+            </div>
+          </div>
+        )}
+
+        {stage === 'processing' && (
+          <div className="p-12 text-center space-y-4">
+            <Loader2 className="w-8 h-8 animate-spin text-[#2563EB] mx-auto" />
+            <h3 className="text-lg font-bold font-heading text-[#172033]">Reviewing your responses…</h3>
+          </div>
+        )}
+
+        {stage === 'result' && record && (
+          <div className="p-6 sm:p-8 overflow-y-auto space-y-5">
+            {record.safetyFlag && (
+              <div role="alert" className="p-4 rounded-2xl bg-rose-50 border-2 border-rose-300 space-y-2 text-sm text-rose-950">
+                <div className="font-bold text-[#B91C1C] flex items-center gap-2">
+                  <AlertTriangle className="w-5 h-5" /> You mentioned something that worries us
                 </div>
+                <p className="text-xs leading-relaxed">
+                  If you are thinking about harming yourself, please reach out now. Call the free 24-hour SADAG Suicide Crisis Line on{' '}
+                  <a href="tel:0800567567" className="font-bold underline">0800 567 567</a> or, in an emergency,{' '}
+                  <a href="tel:10111" className="font-bold underline">10111</a>.
+                </p>
                 {onOpenCrisis && (
-                  <button
-                    type="button"
-                    onClick={onOpenCrisis}
-                    className="text-xs text-[#DC2626] font-semibold hover:underline cursor-pointer flex items-center gap-1 shrink-0"
-                  >
-                    <span>Emergency Contacts (0800 567 567) →</span>
+                  <button type="button" onClick={onOpenCrisis} className="px-4 py-2 rounded-xl bg-[#DC2626] text-white text-xs font-semibold">
+                    See all crisis contacts
                   </button>
                 )}
               </div>
             )}
 
-            {/* Action buttons (Section 47.H: [Book counselling] [Explore resources] [Complete later]) */}
-            <div className="pt-1 space-y-2.5 max-w-md mx-auto">
+            <div className="text-center space-y-3">
+              <div className="text-xs font-semibold uppercase tracking-wider text-[#64748B]">Your screening result</div>
+              <div className={`inline-block px-4 py-1.5 rounded-full text-sm font-bold border ${band.cls}`}>{band.label}</div>
+              <p className="text-sm text-[#172033] max-w-md mx-auto leading-relaxed">{band.text}</p>
+              {typeof record.previousScoreDelta === 'number' && (
+                <p className="text-xs text-[#64748B] flex items-center justify-center gap-1">
+                  {record.previousScoreDelta <= 0 ? (
+                    <TrendingDown className="w-4 h-4 text-[#16A34A]" />
+                  ) : (
+                    <TrendingUp className="w-4 h-4 text-[#DC2626]" />
+                  )}
+                  Stress index {record.previousScoreDelta <= 0 ? 'down' : 'up'} {Math.abs(record.previousScoreDelta)} points since your last check-in
+                </p>
+              )}
+            </div>
+
+            {record.contributingFactors && record.contributingFactors.length > 0 && (
+              <div className="grid sm:grid-cols-2 gap-3 text-xs">
+                <div className="p-3.5 rounded-xl bg-slate-50 border border-slate-200 space-y-1.5">
+                  <div className="font-bold text-[#B45309]">Adding to your stress</div>
+                  {record.contributingFactors.filter((f) => f.impact === 'elevating').length ? (
+                    record.contributingFactors
+                      .filter((f) => f.impact === 'elevating')
+                      .map((f) => <div key={f.feature}>• {f.description}</div>)
+                  ) : (
+                    <div className="text-[#64748B]">Nothing stood out.</div>
+                  )}
+                </div>
+                <div className="p-3.5 rounded-xl bg-slate-50 border border-slate-200 space-y-1.5">
+                  <div className="font-bold text-[#15803D]">Helping you cope</div>
+                  {record.contributingFactors.filter((f) => f.impact === 'protective').length ? (
+                    record.contributingFactors
+                      .filter((f) => f.impact === 'protective')
+                      .map((f) => <div key={f.feature}>• {f.description}</div>)
+                  ) : (
+                    <div className="text-[#64748B]">Nothing stood out.</div>
+                  )}
+                </div>
+              </div>
+            )}
+
+            {record.aiAnalysis?.actionItems?.length > 0 && (
+              <div className="p-4 rounded-xl bg-blue-50/60 border border-blue-100 text-xs space-y-1">
+                <div className="font-bold text-[#173B57]">Suggested next steps</div>
+                {record.aiAnalysis.actionItems.map((a) => (
+                  <div key={a}>• {a}</div>
+                ))}
+              </div>
+            )}
+
+            <div className="space-y-2.5 max-w-md mx-auto">
               <button
                 type="button"
                 onClick={() => {
                   onClose();
                   onBookCounselling();
                 }}
-                className="w-full py-3 px-6 bg-[#2563EB] hover:bg-blue-700 text-white text-sm font-semibold rounded-xl shadow-xs transition-colors flex items-center justify-center gap-2 cursor-pointer"
+                className="w-full py-3 px-6 bg-[#2563EB] hover:bg-blue-700 text-white text-sm font-semibold rounded-xl flex items-center justify-center gap-2"
               >
-                <Calendar className="w-4 h-4" />
-                <span>Book counselling</span>
+                <Calendar className="w-4 h-4" /> Book counselling
               </button>
-
               <button
                 type="button"
                 onClick={() => {
                   onClose();
                   onExploreResources();
                 }}
-                className="w-full py-3 px-6 bg-slate-100 hover:bg-slate-200/80 text-[#172033] text-sm font-semibold rounded-xl transition-colors flex items-center justify-center gap-2 cursor-pointer"
+                className="w-full py-3 px-6 bg-slate-100 hover:bg-slate-200/80 text-[#172033] text-sm font-semibold rounded-xl flex items-center justify-center gap-2"
               >
-                <Heart className="w-4 h-4" />
-                <span>Explore support resources</span>
+                <Heart className="w-4 h-4" /> Explore support resources
               </button>
-
-              <button
-                type="button"
-                onClick={onClose}
-                className="w-full py-2.5 text-xs font-medium text-[#64748B] hover:text-[#172033] transition-colors text-center cursor-pointer"
-              >
-                Complete later
+              <button type="button" onClick={onClose} className="w-full py-2.5 text-xs font-medium text-[#64748B] hover:text-[#172033]">
+                {isRegistration ? 'Finish registration' : 'Done'}
               </button>
             </div>
 
-            {/* Mandatory Safety Copy (Section 47.W) */}
-            <div className="pt-4 border-t border-slate-100 space-y-2 text-center text-xs text-[#64748B]">
-              <p className="leading-relaxed text-[#172033]/80">
-                <strong>Important:</strong> This result is based on your screening responses and is not a medical diagnosis. If you are concerned about your well-being, you can contact a qualified university support professional regardless of your result.
-              </p>
-
-              <div className="pt-1 flex items-center justify-center gap-4 text-[11px]">
-                <button
-                  type="button"
-                  onClick={onOpenPrivacy}
-                  className="text-[#2563EB] hover:underline cursor-pointer"
-                >
-                  Clinical safety limits & privacy
-                </button>
-                {onOpenMLInfo && (
-                  <button
-                    type="button"
-                    onClick={onOpenMLInfo}
-                    className="text-[#2563EB] hover:underline cursor-pointer"
-                  >
-                    View ML model validation & test metrics
-                  </button>
-                )}
-              </div>
-            </div>
+            <p className="pt-3 border-t border-slate-100 text-center text-[11px] text-[#64748B] leading-relaxed">
+              This result is a screening indicator based on your answers, not a medical diagnosis. You can contact a university
+              counsellor regardless of your result.
+            </p>
           </div>
         )}
       </div>

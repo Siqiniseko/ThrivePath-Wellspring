@@ -4,242 +4,233 @@ import type {
   ScreeningRecord,
   DatasetScreeningInput,
   Appointment,
+  AppointmentModality,
   SupportResource,
   UniversityAnalytics,
 } from '../types/index.ts';
 
-export async function fetchHealth(): Promise<{ status: string; aiConfigured: boolean }> {
-  const res = await fetch('/api/health');
-  if (!res.ok) throw new Error('Health check failed');
-  return res.json();
-}
+const TOKEN_KEY = 'thrivepath_session';
+const API_BASE = (import.meta as any).env?.VITE_API_URL || '';
 
-export async function fetchCurrentSession(): Promise<{ user: UserAccount; isSuperAdmin: boolean }> {
-  const res = await fetch('/api/auth/me');
-  if (!res.ok) throw new Error('Failed to fetch session');
-  return res.json();
-}
-
-export async function loginUser(email: string): Promise<UserAccount> {
-  const res = await fetch('/api/auth/login', {
-    method: 'POST',
-    headers: { 'Content-Type': 'application/json' },
-    body: JSON.stringify({ email }),
-  });
-  if (!res.ok) {
-    const err = await res.json();
-    throw new Error(err.error || 'Failed to sign in');
+export class ApiError extends Error {
+  constructor(public status: number, message: string) {
+    super(message);
   }
-  const data = await res.json();
-  return data.user;
 }
 
-export async function registerUser(payload: {
-  email: string;
+export function getToken(): string | null {
+  try {
+    return localStorage.getItem(TOKEN_KEY);
+  } catch {
+    return null;
+  }
+}
+
+export function setToken(token: string | null) {
+  try {
+    if (token) localStorage.setItem(TOKEN_KEY, token);
+    else localStorage.removeItem(TOKEN_KEY);
+  } catch {
+    /* storage unavailable */
+  }
+}
+
+let onUnauthorized: (() => void) | null = null;
+export function setUnauthorizedHandler(fn: () => void) {
+  onUnauthorized = fn;
+}
+
+async function request<T>(path: string, options: { method?: string; body?: unknown } = {}): Promise<T> {
+  const headers: Record<string, string> = {};
+  const token = getToken();
+  if (token) headers.Authorization = `Bearer ${token}`;
+  if (options.body !== undefined) headers['Content-Type'] = 'application/json';
+  let res: Response;
+  try {
+    res = await fetch(`${API_BASE}${path}`, {
+      method: options.method || (options.body !== undefined ? 'POST' : 'GET'),
+      headers,
+      body: options.body !== undefined ? JSON.stringify(options.body) : undefined,
+    });
+  } catch {
+    throw new ApiError(0, 'Cannot reach the server. Please check your connection and try again.');
+  }
+  let data: any = null;
+  try {
+    data = await res.json();
+  } catch {
+    /* empty body */
+  }
+  if (!res.ok) {
+    if (res.status === 401 && token && !path.startsWith('/api/auth/')) {
+      setToken(null);
+      onUnauthorized?.();
+    }
+    throw new ApiError(res.status, data?.error || `Request failed (${res.status})`);
+  }
+  return data as T;
+}
+
+// ---- auth --------------------------------------------------------------------
+export interface SessionPayload {
+  token: string;
+  user: UserAccount;
+  student: StudentProfile | null;
+}
+
+export interface AppConfig {
+  demoMode: boolean;
+  googleSignIn: boolean;
+}
+
+export const fetchConfig = () => request<AppConfig>('/api/config');
+
+export const fetchCurrentSession = () =>
+  request<{ user: UserAccount; student: StudentProfile | null }>('/api/auth/me');
+
+export async function loginUser(identifier: string, password: string): Promise<SessionPayload> {
+  const data = await request<SessionPayload>('/api/auth/login', { body: { identifier, password } });
+  setToken(data.token);
+  return data;
+}
+
+export async function loginWithGoogle(idToken: string): Promise<SessionPayload> {
+  const data = await request<SessionPayload>('/api/auth/google', { body: { idToken } });
+  setToken(data.token);
+  return data;
+}
+
+export async function loginDemo(role: 'student' | 'counsellor' | 'admin'): Promise<SessionPayload> {
+  const data = await request<SessionPayload>('/api/auth/demo', { body: { role } });
+  setToken(data.token);
+  return data;
+}
+
+export interface StudentRegistrationPayload {
+  role: 'student';
   fullName: string;
-  role: 'student' | 'counsellor' | 'admin';
-  title?: string;
-  notes?: string;
-}): Promise<{ user: UserAccount; message: string }> {
-  const res = await fetch('/api/auth/register', {
-    method: 'POST',
-    headers: { 'Content-Type': 'application/json' },
-    body: JSON.stringify(payload),
-  });
-  if (!res.ok) {
-    const err = await res.json();
-    throw new Error(err.error || 'Failed to register account');
-  }
-  return res.json();
+  email: string;
+  password: string;
+  studentNumber: string;
+  faculty: string;
+  program: string;
+  yearOfStudy: number;
+  residentialStatus: StudentProfile['residentialStatus'];
+  emergencyContact: { name: string; relationship: string; phone: string };
+  screeningConsent: boolean;
 }
 
-export async function switchDemoPersona(role: 'student' | 'counsellor' | 'admin', userId?: string): Promise<UserAccount> {
-  const res = await fetch('/api/auth/switch-demo', {
-    method: 'POST',
-    headers: { 'Content-Type': 'application/json' },
-    body: JSON.stringify({ role, userId }),
-  });
-  if (!res.ok) throw new Error('Failed to switch persona');
-  const data = await res.json();
-  return data.user;
+export interface CounsellorRegistrationPayload {
+  role: 'counsellor';
+  fullName: string;
+  email: string;
+  password: string;
+  title: string;
+  notes: string;
 }
 
-export async function fetchCounsellors(): Promise<UserAccount[]> {
-  const res = await fetch('/api/admin/counsellors');
-  if (!res.ok) throw new Error('Failed to fetch counsellors');
-  const data = await res.json();
-  return data.counsellors;
+export async function registerUser(
+  payload: StudentRegistrationPayload | CounsellorRegistrationPayload
+): Promise<Partial<SessionPayload> & { pendingApproval?: boolean; message?: string }> {
+  const data = await request<any>('/api/auth/register', { body: payload });
+  if (data.token) setToken(data.token);
+  return data;
 }
 
-export async function approveCounsellor(id: string): Promise<void> {
-  const res = await fetch(`/api/admin/counsellors/${id}/approve`, {
-    method: 'POST',
-  });
-  if (!res.ok) throw new Error('Failed to approve counsellor');
-}
-
-export async function rejectCounsellor(id: string): Promise<void> {
-  const res = await fetch(`/api/admin/counsellors/${id}/reject`, {
-    method: 'POST',
-  });
-  if (!res.ok) throw new Error('Failed to reject counsellor');
-}
-
-export async function makeAdmin(email: string): Promise<void> {
-  const res = await fetch('/api/admin/make-admin', {
-    method: 'POST',
-    headers: { 'Content-Type': 'application/json' },
-    body: JSON.stringify({ email }),
-  });
-  if (!res.ok) {
-    const err = await res.json();
-    throw new Error(err.error || 'Failed to make admin');
+export async function logoutUser() {
+  try {
+    await request('/api/auth/logout', { body: {} });
+  } finally {
+    setToken(null);
   }
 }
 
-export async function fetchStudent(): Promise<StudentProfile> {
-  const res = await fetch('/api/student');
-  if (!res.ok) throw new Error('Failed to fetch student profile');
-  const data = await res.json();
-  return data.student;
+// ---- student -----------------------------------------------------------------
+export const fetchStudent = () => request<{ student: StudentProfile }>('/api/student').then((d) => d.student);
+
+export const updateStudentProfile = (updates: Partial<StudentProfile> & { screeningConsent?: boolean }) =>
+  request<{ student: StudentProfile }>('/api/student', { method: 'PATCH', body: updates }).then((d) => d.student);
+
+export const completeRegistration = (skipScreening = false) =>
+  request<{ student: StudentProfile }>('/api/student/complete-registration', { body: { skipScreening } }).then(
+    (d) => d.student
+  );
+
+// ---- screenings ----------------------------------------------------------------
+export const fetchScreenings = () =>
+  request<{ screenings: ScreeningRecord[] }>('/api/screenings').then((d) => d.screenings);
+
+export const submitDatasetScreening = (input: DatasetScreeningInput) =>
+  request<{ screening: ScreeningRecord }>('/api/screenings', { body: { input } }).then((d) => d.screening);
+
+// ---- counsellors & appointments --------------------------------------------------
+export const fetchCounsellors = () =>
+  request<{ counsellors: UserAccount[] }>('/api/counsellors').then((d) => d.counsellors);
+
+export interface AvailabilityDay {
+  date: string;
+  label: string;
+  weekday: string;
+  day: string;
+  slots: { time: string; dateTime: string; available: boolean }[];
 }
 
-export async function fetchScreenings(): Promise<ScreeningRecord[]> {
-  const res = await fetch('/api/screenings');
-  if (!res.ok) throw new Error('Failed to fetch screenings');
-  const data = await res.json();
-  return data.screenings;
-}
+export const fetchAvailability = (counsellorId: string, ignoreAppointmentId?: string) =>
+  request<{ days: AvailabilityDay[] }>(
+    `/api/counsellors/${encodeURIComponent(counsellorId)}/availability?days=10${
+      ignoreAppointmentId ? `&ignore=${encodeURIComponent(ignoreAppointmentId)}` : ''
+    }`
+  ).then((d) => d.days);
 
-export async function submitDatasetScreening(
-  input: DatasetScreeningInput,
-  termWeek: number = 8
-): Promise<ScreeningRecord> {
-  const res = await fetch('/api/screenings', {
-    method: 'POST',
-    headers: { 'Content-Type': 'application/json' },
-    body: JSON.stringify({ input, termWeek }),
-  });
-  if (!res.ok) throw new Error('Failed to submit screening');
-  const data = await res.json();
-  return data.screening;
-}
+export const fetchAppointments = () =>
+  request<{ appointments: Appointment[] }>('/api/appointments').then((d) => d.appointments);
 
-export async function fetchAppointments(): Promise<Appointment[]> {
-  const res = await fetch('/api/appointments');
-  if (!res.ok) throw new Error('Failed to fetch appointments');
-  const data = await res.json();
-  return data.appointments;
-}
-
-export async function bookAppointment(payload: {
+export const bookAppointment = (payload: {
+  counsellorId: string;
   dateTime: string;
-  modality: 'in_person' | 'video' | 'walk_and_talk';
+  modality: AppointmentModality;
   focusArea: string;
   intakeNotes?: string;
-  counsellorId?: string;
-  counsellorName?: string;
-  counsellorRole?: string;
-}): Promise<Appointment> {
-  const res = await fetch('/api/appointments', {
-    method: 'POST',
-    headers: { 'Content-Type': 'application/json' },
-    body: JSON.stringify(payload),
-  });
-  if (!res.ok) throw new Error('Failed to book appointment');
-  const data = await res.json();
-  return data.appointment;
-}
+}) => request<{ appointment: Appointment }>('/api/appointments', { body: payload }).then((d) => d.appointment);
 
-export async function updateAppointment(
+const aptAction = (id: string, action: string, body: unknown = {}) =>
+  request<{ appointment: Appointment }>(`/api/appointments/${encodeURIComponent(id)}/${action}`, { body }).then(
+    (d) => d.appointment
+  );
+
+export const rescheduleAppointment = (id: string, dateTime: string) => aptAction(id, 'reschedule', { dateTime });
+export const cancelAppointment = (id: string) => aptAction(id, 'cancel');
+export const recordAttendance = (id: string, status: 'attended' | 'no_show') => aptAction(id, 'attendance', { status });
+export const saveSessionNotes = (
   id: string,
-  updates: Partial<Appointment>
-): Promise<Appointment> {
-  const res = await fetch(`/api/appointments/${id}`, {
-    method: 'PATCH',
-    headers: { 'Content-Type': 'application/json' },
-    body: JSON.stringify(updates),
-  });
-  if (!res.ok) throw new Error('Failed to update appointment');
-  const data = await res.json();
-  return data.appointment;
-}
+  notes: { counsellorSessionNotes?: string; followUpRecommended?: string; rescreeningRequested?: boolean }
+) => aptAction(id, 'notes', notes);
+export const scheduleFollowUp = (id: string, dateTime: string, modality?: AppointmentModality) =>
+  aptAction(id, 'follow-up', { dateTime, modality });
+export const submitAppointmentFeedback = (id: string, rating: number, feedback: string) =>
+  aptAction(id, 'feedback', { rating, feedback });
+export const sendAppointmentReminder = (id: string) => aptAction(id, 'reminder');
 
-export async function submitAppointmentFeedback(
-  id: string,
-  rating: number,
-  feedback: string
-): Promise<Appointment> {
-  const res = await fetch(`/api/appointments/${id}/feedback`, {
-    method: 'POST',
-    headers: { 'Content-Type': 'application/json' },
-    body: JSON.stringify({ rating, feedback }),
-  });
-  if (!res.ok) throw new Error('Failed to submit feedback');
-  const data = await res.json();
-  return data.appointment;
-}
+// ---- resources, analytics, admin ---------------------------------------------------
+export const fetchResources = () =>
+  request<{ resources: SupportResource[] }>('/api/resources').then((d) => d.resources);
 
-export async function sendAppointmentReminder(id: string): Promise<Appointment> {
-  const res = await fetch(`/api/appointments/${id}/reminder`, {
-    method: 'POST',
-  });
-  if (!res.ok) throw new Error('Failed to send reminder');
-  const data = await res.json();
-  return data.appointment;
-}
+export const fetchAnalytics = () =>
+  request<{ analytics: UniversityAnalytics }>('/api/analytics').then((d) => d.analytics);
 
-export async function fetchResources(): Promise<SupportResource[]> {
-  const res = await fetch('/api/resources');
-  if (!res.ok) throw new Error('Failed to fetch resources');
-  const data = await res.json();
-  return data.resources;
-}
+export const fetchAdminCounsellors = () =>
+  request<{ counsellors: UserAccount[] }>('/api/admin/counsellors').then((d) => d.counsellors);
 
-export async function fetchAnalytics(): Promise<UniversityAnalytics> {
-  const res = await fetch('/api/analytics');
-  if (!res.ok) throw new Error('Failed to fetch analytics');
-  const data = await res.json();
-  return data.analytics;
-}
+export const approveCounsellor = (id: string) =>
+  request(`/api/admin/counsellors/${encodeURIComponent(id)}/approve`, { body: {} });
 
-export async function resetDemo(): Promise<void> {
-  const res = await fetch('/api/demo/reset', {
-    method: 'POST',
-  });
-  if (!res.ok) throw new Error('Failed to reset demo');
-}
+export const rejectCounsellor = (id: string) =>
+  request(`/api/admin/counsellors/${encodeURIComponent(id)}/reject`, { body: {} });
 
-export async function fetchModelInfo(): Promise<any> {
-  const res = await fetch('/api/ml/model-info');
-  if (!res.ok) throw new Error('Failed to fetch model info');
-  return res.json();
-}
+export const resetDemo = () => request('/api/demo/reset', { body: {} });
 
-export async function predictML(input: any): Promise<any> {
-  const res = await fetch('/api/ml/predict', {
-    method: 'POST',
-    headers: { 'Content-Type': 'application/json' },
-    body: JSON.stringify({ input }),
-  });
-  if (!res.ok) throw new Error('Failed to run ML prediction');
-  return res.json();
-}
-
-export async function fetchPrivacyLimits(): Promise<any> {
-  const res = await fetch('/api/privacy-limits');
-  if (!res.ok) throw new Error('Failed to fetch privacy & clinical safety limits');
-  return res.json();
-}
-
-export async function runClinicalSafetyTests(): Promise<any> {
-  const res = await fetch('/api/tests/run-clinical-safety', {
-    method: 'POST',
-    headers: { 'Content-Type': 'application/json' },
-  });
-  if (!res.ok) throw new Error('Failed to execute clinical safety test suite');
-  return res.json();
-}
-
-
-
+// ---- model, privacy, safety -----------------------------------------------------------
+export const fetchModelInfo = () => request<any>('/api/ml/model-info');
+export const predictML = (input: unknown) => request<any>('/api/ml/predict', { body: { input } });
+export const fetchPrivacyLimits = () => request<any>('/api/privacy-limits');
+export const runClinicalSafetyTests = () => request<any>('/api/tests/run-clinical-safety', { body: {} });

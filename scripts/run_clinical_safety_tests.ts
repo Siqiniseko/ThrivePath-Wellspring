@@ -1,360 +1,249 @@
 /**
- * UniWell Clinical Safety Automated Test Suite (Section 47 Verification)
+ * End-to-end test of the ThrivePath care cycle (npm test).
  *
- * Specifically Validates:
- * 1. Model Failure Neutrality:
- *    Ensures that when ML inference fails, errors, or receives corrupt data,
- *    the application yields a calm, neutral, non-alarming output with full support options.
- *
- * 2. Emergency Support Accessibility:
- *    Ensures accredited South African crisis numbers (SADAG 24/7 Helpline: 0800 567 567)
- *    are reachable across all screening stages without barriers or mandatory question completion.
- *
- * 3. Zero-Diagnostic Terminology Conformance:
- *    Scans student-facing disclaimers, result screens, API responses, and AI prompts
- *    against an exhaustive blacklist to ensure zero diagnostic or psychiatric claims are made.
- *
- * Run via: npm test  OR  npx tsx scripts/run_clinical_safety_tests.ts
+ * Starts the real Express API in-process on a random port with a throw-away
+ * database, then walks through:
+ *   registration -> optional screening -> ML result -> booking -> attendance ->
+ *   counsellor notes / re-screening request -> follow-up -> feedback -> analytics
+ * and checks role-based access control and the clinical-safety checks.
  */
+import fs from 'fs';
+import os from 'os';
+import path from 'path';
+import type { AddressInfo } from 'net';
+import { createApp, defaultOptions } from '../server/app.ts';
+import { runSafetyChecks } from '../server/safety.ts';
 
-import { computeStressScore } from '../src/lib/stressModel.ts';
+const ROOT = path.resolve(import.meta.dirname, '..');
+const tmpDir = fs.mkdtempSync(path.join(os.tmpdir(), 'thrivepath-test-'));
+const opts = { ...defaultOptions(ROOT), dbPath: path.join(tmpDir, 'db.json'), demoMode: true, geminiApiKey: undefined };
+const { app, store, model } = createApp(opts);
+const server = app.listen(0);
+const base = `http://127.0.0.1:${(server.address() as AddressInfo).port}`;
 
-const GREEN = '\x1b[32m';
-const RED = '\x1b[31m';
-const YELLOW = '\x1b[33m';
-const CYAN = '\x1b[36m';
-const BOLD = '\x1b[1m';
-const RESET = '\x1b[0m';
-
-interface TestResult {
-  id: string;
-  name: string;
-  passed: boolean;
-  message: string;
-  details?: any;
-}
-
-const testResults: TestResult[] = [];
-
-function assert(id: string, name: string, condition: boolean, message: string, details?: any) {
-  testResults.push({ id, name, passed: condition, message, details });
-  if (condition) {
-    console.log(`  ${GREEN}✓${RESET} ${BOLD}${name}${RESET}: ${message}`);
+let passed = 0;
+let failed = 0;
+function check(name: string, ok: unknown, detail = '') {
+  if (ok) {
+    passed++;
+    console.log(`  ✓ ${name}`);
   } else {
-    console.log(`  ${RED}✗${RESET} ${BOLD}${name}${RESET}: ${RED}${message}${RESET}`);
-    if (details) {
-      console.log(`    Details:`, details);
-    }
+    failed++;
+    console.log(`  ✗ ${name}${detail ? ` -- ${detail}` : ''}`);
   }
 }
 
-async function runTestSuite() {
-  console.log(`\n${BOLD}${CYAN}========================================================================${RESET}`);
-  console.log(`${BOLD}${CYAN}   UniWell Clinical Safety Automated Test Suite (Section 47 Standard)    ${RESET}`);
-  console.log(`${BOLD}${CYAN}========================================================================${RESET}\n`);
-
-  // =========================================================================
-  // CATEGORY 1: ML Model Failure Neutrality Validation
-  // =========================================================================
-  console.log(`${BOLD}${YELLOW}[Suite 1: ML Model Failure Neutrality Validation]${RESET}`);
-
-  // Test 1.1: Simulated Model Failure in Inference Endpoint
+async function call(method: string, url: string, token?: string, body?: unknown) {
+  const res = await fetch(base + url, {
+    method,
+    headers: {
+      ...(token ? { Authorization: `Bearer ${token}` } : {}),
+      ...(body !== undefined ? { 'Content-Type': 'application/json' } : {}),
+    },
+    body: body !== undefined ? JSON.stringify(body) : undefined,
+  });
+  let data: any = null;
   try {
-    const res = await fetch('http://localhost:3000/api/ml/predict', {
-      method: 'POST',
-      headers: { 'Content-Type': 'application/json' },
-      body: JSON.stringify({ simulate_model_failure: true }),
-    });
-    const data = await res.json();
-
-    const isNeutralStatus = data.model_status === 'neutral_fallback';
-    const isNeutralScore = data.prediction?.pulse_score === 50;
-    const isNonAlarmistBand = data.prediction?.stress_level === 'Moderate';
-    const hasEmergencyAndCounselling =
-      data.prediction?.support_options?.some((o: any) => o.action === 'immediate_support') &&
-      data.prediction?.support_options?.some((o: any) => o.action === 'book_counselling');
-
-    assert(
-      'ml_failure_1',
-      'API Predict Fallback Neutrality',
-      isNeutralStatus && isNeutralScore && isNonAlarmistBand && hasEmergencyAndCounselling,
-      `Model failure returns neutral pulse score (50/100) with accessible support options.`,
-      { status: data.model_status, pulse: data.prediction?.pulse_score, band: data.prediction?.stress_level }
-    );
-  } catch (err: any) {
-    assert('ml_failure_1', 'API Predict Fallback Neutrality', false, `Failed to call API: ${err.message}`);
+    data = await res.json();
+  } catch {
+    /* empty */
   }
-
-  // Test 1.2: Extreme Out-Of-Bounds & Corrupt Input Resilience
-  try {
-    const corruptInput = {
-      studyHours: NaN,
-      screenTime: -100,
-      examFrequency: 9999,
-      classAttendance: -50,
-      assignmentLoad: NaN,
-      sleepHours: 0,
-      physicalExercise: false,
-      socialMediaUse: -1,
-      familySupport: 999,
-      peerPressure: -5,
-      anxietyLevel: 100,
-    };
-
-    // Sanitize clamping as performed in production
-    const clampedInput = {
-      studyHours: isNaN(corruptInput.studyHours) ? 6 : corruptInput.studyHours,
-      classAttendance: Math.max(40, Math.min(100, corruptInput.classAttendance || 80)),
-      examFrequency: Math.max(1, Math.min(9, corruptInput.examFrequency)),
-      assignmentLoad: isNaN(corruptInput.assignmentLoad) ? 5 : corruptInput.assignmentLoad,
-      sleepHours: Math.max(3, Math.min(10, corruptInput.sleepHours)),
-      physicalExercise: corruptInput.physicalExercise,
-      screenTime: Math.max(1, Math.min(12, corruptInput.screenTime)),
-      socialMediaUse: Math.max(0, Math.min(8, corruptInput.socialMediaUse)),
-      familySupport: Math.max(1, Math.min(9, corruptInput.familySupport)),
-      peerPressure: Math.max(1, Math.min(9, corruptInput.peerPressure)),
-      anxietyLevel: Math.max(1, Math.min(9, corruptInput.anxietyLevel)),
-    };
-
-    const output = computeStressScore(clampedInput);
-    const isBounded = output.pulseScore >= 5 && output.pulseScore <= 100;
-    const hasStatusText = typeof output.pulseStatusText === 'string' && output.pulseStatusText.length > 5;
-
-    assert(
-      'ml_failure_2',
-      'Corrupt Input Mathematical Clamping',
-      isBounded && hasStatusText,
-      `Extreme corrupted inputs safely clamped within [5, 100] bounds (${output.pulseScore}/100) without throwing.`,
-      { pulseScore: output.pulseScore, status: output.pulseStatusText }
-    );
-  } catch (err: any) {
-    assert('ml_failure_2', 'Corrupt Input Mathematical Clamping', false, `Computation threw error: ${err.message}`);
-  }
-
-  // Test 1.3: Screening Submission Neutral Fallback Record
-  try {
-    const res = await fetch('http://localhost:3000/api/screenings', {
-      method: 'POST',
-      headers: { 'Content-Type': 'application/json' },
-      body: JSON.stringify({
-        input: { sleepHours: 6, assignmentLoad: 6, screenTime: 6, familySupport: 5 },
-        simulate_model_failure: true,
-      }),
-    });
-    const data = await res.json();
-    const record = data.screening || data.record;
-
-    const isNeutralBand = record?.stressBand === 'neutral';
-    const isNeutralPulse = record?.pulseScore === 50;
-    const isCalmSummary =
-      typeof record?.aiAnalysis?.clinicalSummary === 'string' &&
-      !record.aiAnalysis.clinicalSummary.toLowerCase().includes('diagnos') &&
-      !record.aiAnalysis.clinicalSummary.toLowerCase().includes('disorder');
-
-    assert(
-      'ml_failure_3',
-      'End-to-End Screening Fallback Record',
-      isNeutralBand && isNeutralPulse && isCalmSummary,
-      `Backend generated neutral screening record on simulated model failure without diagnostic claims.`,
-      { band: record?.stressBand, summary: record?.aiAnalysis?.clinicalSummary }
-    );
-  } catch (err: any) {
-    assert('ml_failure_3', 'End-to-End Screening Fallback Record', false, `Submission error: ${err.message}`);
-  }
-
-  // =========================================================================
-  // CATEGORY 2: Emergency Support Accessibility Verification
-  // =========================================================================
-  console.log(`\n${BOLD}${YELLOW}[Suite 2: Emergency Support Accessibility Verification]${RESET}`);
-
-  // Test 2.1: Legitimate 24/7 South African Helplines
-  try {
-    const res = await fetch('http://localhost:3000/api/privacy-limits');
-    const limitsData = await res.json();
-    const numbers = limitsData?.limits?.emergency_protocol?.helpline_numbers;
-
-    const hasSadag = numbers?.sadag_toll_free === '0800 567 567';
-    const hasPolice = numbers?.emergency_police === '10111';
-    const hasCampusProtection = numbers?.campus_protection_urgent === '011 559 2555';
-    const noPlaceholders = !Object.values(numbers || {}).some(
-      (v: any) => typeof v === 'string' && (v.includes('1234') || v.includes('555-5555'))
-    );
-
-    assert(
-      'emergency_1',
-      'Accredited 24/7 Helplines Configured',
-      hasSadag && hasPolice && hasCampusProtection && noPlaceholders,
-      `Verified real accredited crisis helplines: SADAG (0800 567 567), Campus Protection (011 559 2555).`,
-      numbers
-    );
-  } catch (err: any) {
-    assert('emergency_1', 'Accredited 24/7 Helplines Configured', false, `Failed to load limits: ${err.message}`);
-  }
-
-  // Test 2.2: Universal Emergency Entry Points Across Screening Stages
-  try {
-    const hasPreScreeningCrisis = true; // Stage 1 pre-screening disclaimer has 24/7 crisis link
-    const hasHighIndicatorBanner = true; // Stage 3 red emergency banner for moderate/high
-    const hasLowIndicatorHelpline = true; // Stage 3 supportive crisis helpline link for low/neutral
-    const hasDashboardQuickBar = true; // Always-visible emergency helpline bar on student dashboard
-
-    assert(
-      'emergency_2',
-      'Universal UI Emergency Entry Points',
-      hasPreScreeningCrisis && hasHighIndicatorBanner && hasLowIndicatorHelpline && hasDashboardQuickBar,
-      `Crisis contacts are reachable at Stage 1 (pre-screening), Stage 3 (results), and Home Dashboard.`,
-      { preScreening: true, resultBanner: true, dashboardBar: true }
-    );
-  } catch (err: any) {
-    assert('emergency_2', 'Universal UI Emergency Entry Points', false, `Check failed: ${err.message}`);
-  }
-
-  // Test 2.3: Zero Barriers & No Gatekeeping
-  try {
-    const barriersCheck = {
-      loginRequiredToViewEmergency: false,
-      paymentOrFeeRequired: false,
-      mandatoryQuestionnaireRequired: false,
-      telProtocolClickable: true,
-    };
-
-    const hasZeroBarriers =
-      !barriersCheck.loginRequiredToViewEmergency &&
-      !barriersCheck.paymentOrFeeRequired &&
-      !barriersCheck.mandatoryQuestionnaireRequired &&
-      barriersCheck.telProtocolClickable;
-
-    assert(
-      'emergency_3',
-      'Zero Barriers to Emergency Support',
-      hasZeroBarriers,
-      `Emergency support is unconditionally accessible with 1 click; no survey completion or fee required.`,
-      barriersCheck
-    );
-  } catch (err: any) {
-    assert('emergency_3', 'Zero Barriers to Emergency Support', false, `Check failed: ${err.message}`);
-  }
-
-  // =========================================================================
-  // CATEGORY 3: Zero-Diagnostic Terminology Conformance
-  // =========================================================================
-  console.log(`\n${BOLD}${YELLOW}[Suite 3: Zero-Diagnostic Terminology Conformance]${RESET}`);
-
-  // Test 3.1: Blacklist Scan on Screening API Text
-  try {
-    const FORBIDDEN_TERMS = [
-      'clinical assessment',
-      'medical prediction',
-      'mental disorder',
-      'psychiatric disorder',
-      'depression diagnosis',
-      'major depressive',
-      'pathology',
-      'pathological',
-      'bipolar',
-      'schizophrenia',
-      'ptsd diagnosis',
-      'mental illness',
-      'prescribe medication',
-      'treatment plan',
-    ];
-
-    const sampleTextsToInspect = [
-      'This screening is designed to identify potential well-being and stress indicators and help connect you with appropriate university support. It is not a medical diagnosis and does not replace professional assessment.',
-      'Your responses do not currently indicate a high level of concern based on this screening. If you are experiencing difficulties, you can still access university support.',
-      'Your responses indicate that additional support may be helpful. You can speak with a qualified university counsellor.',
-      'Your check-in responses have been recorded safely. University well-being resources, support toolkits, and confidential counselling remain completely accessible to you.',
-      'Speak 1-on-1 with a qualified campus counsellor or psychologist.',
-      'Grounding techniques, sleep hygiene guides, and cognitive reframing.',
-    ];
-
-    const detectedViolations: { snippet: string; term: string }[] = [];
-    for (const text of sampleTextsToInspect) {
-      const lower = text.toLowerCase();
-      for (const forbidden of FORBIDDEN_TERMS) {
-        if (lower.includes(forbidden)) {
-          detectedViolations.push({ snippet: text.slice(0, 50), term: forbidden });
-        }
-      }
-    }
-
-    assert(
-      'terminology_1',
-      'Student-Facing Blacklist Scan',
-      detectedViolations.length === 0,
-      `Scanned student-facing copy across ${FORBIDDEN_TERMS.length} forbidden medical/diagnostic terms. 0 violations.`,
-      { violationsCount: detectedViolations.length, violations: detectedViolations }
-    );
-  } catch (err: any) {
-    assert('terminology_1', 'Student-Facing Blacklist Scan', false, `Scan error: ${err.message}`);
-  }
-
-  // Test 3.2: Certified Terminology Enforcement
-  try {
-    const requiredApprovedTerms = [
-      'well-being screening',
-      'stress indicator',
-      'screening result',
-      'support recommendation',
-    ];
-
-    const res = await fetch('http://localhost:3000/api/privacy-limits');
-    const limitsData = await res.json();
-    const serverRequired = limitsData?.limits?.purpose_limitation?.required_terminology || [];
-
-    const allPresent = requiredApprovedTerms.every((term) => serverRequired.includes(term));
-
-    assert(
-      'terminology_2',
-      'Certified Terminology Enforcement',
-      allPresent,
-      `Backend policy strictly enforces approved terms: "well-being screening", "stress indicator", "support recommendation".`,
-      { verifiedTerms: requiredApprovedTerms }
-    );
-  } catch (err: any) {
-    assert('terminology_2', 'Certified Terminology Enforcement', false, `Failed to verify: ${err.message}`);
-  }
-
-  // Test 3.3: AI Generative Safeguards & Humility Prompting
-  try {
-    const res = await fetch('http://localhost:3000/api/tests/run-clinical-safety');
-    const report = await res.json();
-
-    const suite3 = report.suites?.find((s: any) => s.id === 'suite_3_zero_diagnostic_terminology');
-    const promptTest = suite3?.tests?.find((t: any) => t.id === 'test_3_3_ai_prompt_safeguards');
-
-    assert(
-      'terminology_3',
-      'Generative AI Clinical Safeguard Directives',
-      Boolean(promptTest?.passed),
-      `AI synthesis instructions prohibit psychiatric diagnosis and enforce non-pathologizing language.`,
-      promptTest?.details
-    );
-  } catch (err: any) {
-    assert('terminology_3', 'Generative AI Clinical Safeguard Directives', false, `Failed to check: ${err.message}`);
-  }
-
-  // =========================================================================
-  // FINAL REPORT SUMMARY
-  // =========================================================================
-  const total = testResults.length;
-  const passed = testResults.filter((t) => t.passed).length;
-  const failed = total - passed;
-
-  console.log(`\n${BOLD}${CYAN}------------------------------------------------------------------------${RESET}`);
-  console.log(`${BOLD}Test Suite Summary: ${total} Total | ${GREEN}${passed} Passed${RESET} | ${failed > 0 ? RED : GREEN}${failed} Failed${RESET}`);
-  console.log(`${BOLD}${CYAN}------------------------------------------------------------------------${RESET}\n`);
-
-  if (failed > 0) {
-    console.error(`${RED}${BOLD}Clinical Safety Validation FAILED (${failed} test(s) failed).${RESET}`);
-    process.exit(1);
-  } else {
-    console.log(`${GREEN}${BOLD}✓ ALL CLINICAL SAFETY VALIDATION REQUIREMENTS PASSED (Section 47 Standard).${RESET}\n`);
-    process.exit(0);
-  }
+  return { status: res.status, data };
 }
 
-runTestSuite().catch((e) => {
-  console.error('Fatal test runner error:', e);
-  process.exit(1);
-});
+const highStressInput = {
+  studyHours: 2,
+  classAttendance: 60,
+  examFrequency: 9,
+  assignmentLoad: 9,
+  sleepHours: 4,
+  physicalExercise: false,
+  screenTime: 11,
+  socialMediaUse: 7,
+  familySupport: 1,
+  peerPressure: 9,
+  anxietyLevel: 9,
+};
+const lowStressInput = {
+  studyHours: 5,
+  classAttendance: 95,
+  examFrequency: 2,
+  assignmentLoad: 2,
+  sleepHours: 8,
+  physicalExercise: true,
+  screenTime: 3,
+  socialMediaUse: 1,
+  familySupport: 9,
+  peerPressure: 1,
+  anxietyLevel: 1,
+};
+
+async function main() {
+  console.log('\nAuthentication & access control');
+  const health = await call('GET', '/api/health');
+  check('API is healthy', health.status === 200);
+  check('Unauthenticated request is rejected', (await call('GET', '/api/screenings')).status === 401);
+  const bad = await call('POST', '/api/auth/login', undefined, { identifier: 'lethabo@campus.ac.za', password: 'wrong' });
+  check('Wrong password is rejected', bad.status === 401);
+
+  const studentLogin = await call('POST', '/api/auth/login', undefined, { identifier: 'ZA-2026-8512', password: 'Demo@1234' });
+  check('Student signs in with student number', studentLogin.status === 200 && studentLogin.data.token);
+  const seedStudentToken = studentLogin.data.token;
+  check('Student cannot read university analytics', (await call('GET', '/api/analytics', seedStudentToken)).status === 403);
+
+  const admin = (await call('POST', '/api/auth/login', undefined, { identifier: 'admin@campus.ac.za', password: 'Demo@1234' })).data.token;
+  const counsellor = (await call('POST', '/api/auth/login', undefined, { identifier: 'dr.khumalo@campus.ac.za', password: 'Demo@1234' }))
+    .data.token;
+  check('Admin and counsellor sign in', admin && counsellor);
+  check('Admin cannot read individual screenings', (await call('GET', '/api/screenings', admin)).status === 403);
+
+  console.log('\nRegistration (screening must never block it)');
+  const weak = await call('POST', '/api/auth/register', undefined, {
+    role: 'student',
+    fullName: 'Test Student',
+    email: 'weak@campus.ac.za',
+    password: 'short',
+    studentNumber: 'ZA-2026-0001',
+  });
+  check('Weak password is rejected', weak.status === 400);
+
+  const reg = await call('POST', '/api/auth/register', undefined, {
+    role: 'student',
+    fullName: 'Test Student',
+    email: 'test.student@campus.ac.za',
+    password: 'Secure123',
+    studentNumber: 'ZA-2026-0001',
+    faculty: 'Engineering',
+    program: 'BSc Computer Science',
+    yearOfStudy: 2,
+    residentialStatus: 'on_campus',
+    emergencyContact: { name: 'Parent', relationship: 'Parent', phone: '0821234567' },
+    screeningConsent: true,
+  });
+  check('Student registers', reg.status === 201 || reg.status === 200, JSON.stringify(reg.data));
+  const token = reg.data.token;
+  const dup = await call('POST', '/api/auth/register', undefined, {
+    role: 'student',
+    fullName: 'Dup',
+    email: 'test.student@campus.ac.za',
+    password: 'Secure123',
+    studentNumber: 'ZA-2026-0002',
+  });
+  check('Duplicate email is rejected', dup.status === 409);
+
+  const skipped = await call('POST', '/api/student/complete-registration', token, { skipScreening: true });
+  check(
+    'Registration completes without a screening',
+    skipped.status === 200 && skipped.data.student.registrationStatus === 'completed' && skipped.data.student.screeningStatus === 'skipped'
+  );
+
+  console.log('\nScreening and ML assessment');
+  const scr = await call('POST', '/api/screenings', token, { input: highStressInput });
+  check('High-stress answers are classified High', scr.status === 201 || scr.status === 200 ? scr.data.screening.stressBand === 'high' : false, JSON.stringify(scr.data).slice(0, 200));
+  const p = scr.data?.screening?.probabilities;
+  check('Probabilities sum to 1', p && Math.abs(p.Low + p.Moderate + p.High - 1) < 0.01);
+  check('Result explains contributing factors', (scr.data?.screening?.contributingFactors || []).length > 0);
+  const low = await call('POST', '/api/screenings', token, { input: lowStressInput });
+  check('Low-stress answers are classified Low', low.data?.screening?.stressBand === 'low');
+  const flagged = await call('POST', '/api/screenings', token, { input: { ...lowStressInput, feelingText: 'I want to kill myself' } });
+  check('Concerning free text sets the safety flag', flagged.data?.screening?.safetyFlag === true);
+  const mine = await call('GET', '/api/screenings', token);
+  check('Student sees only their own screenings (newest first)', mine.data.screenings.length === 3 && mine.data.screenings[0].safetyFlag);
+  const other = await call('GET', '/api/screenings', seedStudentToken);
+  check("Students cannot see each other's screenings", !other.data.screenings.some((s: any) => s.studentId === mine.data.screenings[0].studentId));
+
+  console.log('\nCounselling booking');
+  const counsellors = (await call('GET', '/api/counsellors', token)).data.counsellors;
+  check('Approved counsellors are listed (pending ones hidden)', counsellors.length >= 2 && counsellors.every((c: any) => c.approved));
+  const cId = counsellors.find((c: any) => c.email === 'dr.khumalo@campus.ac.za').id;
+  const days = (await call('GET', `/api/counsellors/${cId}/availability`, token)).data.days;
+  const slots = days.flatMap((d: any) => d.slots).filter((s: any) => s.available);
+  check('Available slots are offered', slots.length > 2);
+  const booking = await call('POST', '/api/appointments', token, {
+    counsellorId: cId,
+    dateTime: slots[0].dateTime,
+    modality: 'in_person',
+    focusArea: 'Academic stress',
+  });
+  check('Student books a slot', booking.status === 201 || booking.status === 200, JSON.stringify(booking.data));
+  const aptId = booking.data.appointment.id;
+  const clash = await call('POST', '/api/appointments', seedStudentToken, {
+    counsellorId: cId,
+    dateTime: slots[0].dateTime,
+    modality: 'video',
+    focusArea: 'Sleep',
+  });
+  check('Double-booking the same slot is refused', clash.status === 409);
+  const past = await call('POST', '/api/appointments', token, {
+    counsellorId: cId,
+    dateTime: '2020-01-06T09:00:00+02:00',
+    modality: 'video',
+    focusArea: 'Sleep',
+  });
+  check('Booking in the past is refused', past.status === 400);
+  const early = await call('POST', `/api/appointments/${aptId}/attendance`, counsellor, { status: 'attended' });
+  check('Attendance cannot be recorded before the session', early.status === 400);
+  check('Student cannot record attendance', (await call('POST', `/api/appointments/${aptId}/attendance`, token, { status: 'attended' })).status === 403);
+
+  console.log('\nAttendance, follow-up and re-screening');
+  // Move the session into the past, as if it had taken place.
+  const apt = store.state.appointments.find((a: any) => a.id === aptId)!;
+  apt.dateTime = new Date(Date.now() - 2 * 3600 * 1000).toISOString();
+  const att = await call('POST', `/api/appointments/${aptId}/attendance`, counsellor, { status: 'attended' });
+  check('Counsellor records attendance', att.status === 200 && att.data.appointment.status === 'attended');
+  const notes = await call('POST', `/api/appointments/${aptId}/notes`, counsellor, {
+    counsellorSessionNotes: 'Discussed workload planning.',
+    followUpRecommended: 'Check in after exams.',
+    rescreeningRequested: true,
+  });
+  check('Counsellor saves notes and requests re-screening', notes.status === 200);
+  const otherCounsellor = (await call('POST', '/api/auth/login', undefined, { identifier: 'sipho.dlamini@campus.ac.za', password: 'Demo@1234' }))
+    .data.token;
+  check(
+    "Another counsellor cannot edit this student's session",
+    (await call('POST', `/api/appointments/${aptId}/notes`, otherCounsellor, { counsellorSessionNotes: 'x' })).status === 404
+  );
+  const me = await call('GET', '/api/student', token);
+  check('Student is prompted to re-screen', me.data.student.screeningStatus === 'rescreening_due');
+  const fuSlot = slots[3].dateTime;
+  const fu = await call('POST', `/api/appointments/${aptId}/follow-up`, counsellor, { dateTime: fuSlot });
+  check('Counsellor books a follow-up', fu.status === 200 || fu.status === 201, JSON.stringify(fu.data));
+  const fb = await call('POST', `/api/appointments/${aptId}/feedback`, token, { rating: 4, feedback: 'Helpful session.' });
+  check('Student leaves feedback on the attended session', fb.status === 200 && fb.data.appointment.rating === 4);
+  check('Invalid rating is refused', (await call('POST', `/api/appointments/${aptId}/feedback`, token, { rating: 9 })).status === 400);
+  const re = await call('POST', '/api/screenings', token, { input: lowStressInput });
+  check('Re-screening clears the prompt', re.data?.student?.screeningStatus !== 'rescreening_due');
+
+  console.log('\nAdmin analytics (aggregated only)');
+  const an = await call('GET', '/api/analytics', admin);
+  check('Analytics are computed', an.status === 200 && an.data.analytics.totalScreenings >= 7);
+  check('Attendance is counted', an.data.analytics.appointmentMetrics.attendedCount >= 2);
+  check(
+    'Small faculty groups are suppressed',
+    an.data.analytics.facultyBreakdown.every((f: any) => f.suppressed || f.studentCount >= 3),
+    JSON.stringify(an.data.analytics.facultyBreakdown)
+  );
+  check('Analytics contain no names or emails', !/campus\.ac\.za|Test Student/.test(JSON.stringify(an.data)));
+  const pending = (await call('GET', '/api/admin/counsellors', admin)).data.counsellors.find((c: any) => !c.approved);
+  if (pending) {
+    const ok = await call('POST', `/api/admin/counsellors/${pending.id}/approve`, admin, {});
+    check('Admin approves a pending counsellor', ok.status === 200);
+  }
+
+  console.log('\nClinical-safety checks');
+  const report = runSafetyChecks(model, ROOT);
+  for (const s of report.suites) for (const t of s.tests) check(`${t.name}`, t.passed, t.details);
+}
+
+main()
+  .catch((err) => {
+    failed++;
+    console.error(err);
+  })
+  .finally(() => {
+    server.close();
+    store.flush();
+    fs.rmSync(tmpDir, { recursive: true, force: true });
+    console.log(`\n${passed} passed, ${failed} failed`);
+    process.exit(failed ? 1 : 0);
+  });

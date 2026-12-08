@@ -41,7 +41,7 @@ export const ClinicalSafetyTestSuiteModal: React.FC<ClinicalSafetyTestSuiteModal
       setIsRunning(true);
       const data = await runClinicalSafetyTests();
       setReport(data);
-      showToast('Clinical safety test suite completed successfully (9/9 passed).', 'success');
+      showToast(`Safety checks finished: ${data.passedCount}/${data.total} passed.`, data.passed ? 'success' : 'error');
     } catch (err: any) {
       console.error('Failed to run clinical safety tests:', err);
       showToast('Test suite execution encountered an issue.', 'error');
@@ -64,16 +64,16 @@ export const ClinicalSafetyTestSuiteModal: React.FC<ClinicalSafetyTestSuiteModal
       ? suites
       : suites.filter((s: any) =>
           activeTab === 'suite_1'
-            ? s.id.includes('model_failure')
+            ? s.id.includes('model')
             : activeTab === 'suite_2'
             ? s.id.includes('emergency')
-            : s.id.includes('diagnostic')
+            : s.id.includes('language')
         );
 
-  const totalTests = report?.totalTests ?? 9;
-  const passedCount = report?.passedCount ?? 9;
-  const failedCount = report?.failedCount ?? 0;
-  const durationMs = report?.durationMs ?? 18;
+  const totalTests = report?.total ?? 0;
+  const passedCount = report?.passedCount ?? 0;
+  const failedCount = totalTests - passedCount;
+  const durationMs = report?.durationMs ?? 0;
 
   const handleExportReport = () => {
     const jsonString = `data:text/json;charset=utf-8,${encodeURIComponent(
@@ -196,7 +196,7 @@ export const ClinicalSafetyTestSuiteModal: React.FC<ClinicalSafetyTestSuiteModal
             }`}
           >
             <Cpu className="w-3.5 h-3.5" />
-            <span>1. Model Failure Neutrality (3)</span>
+            <span>1. Model reliability</span>
           </button>
           <button
             type="button"
@@ -208,7 +208,7 @@ export const ClinicalSafetyTestSuiteModal: React.FC<ClinicalSafetyTestSuiteModal
             }`}
           >
             <PhoneCall className="w-3.5 h-3.5" />
-            <span>2. Emergency Accessibility (3)</span>
+            <span>2. Emergency support</span>
           </button>
           <button
             type="button"
@@ -220,7 +220,7 @@ export const ClinicalSafetyTestSuiteModal: React.FC<ClinicalSafetyTestSuiteModal
             }`}
           >
             <FileCheck className="w-3.5 h-3.5" />
-            <span>3. Zero Diagnostic Claims (3)</span>
+            <span>3. Non-diagnostic language</span>
           </button>
         </div>
 
@@ -270,7 +270,7 @@ export const ClinicalSafetyTestSuiteModal: React.FC<ClinicalSafetyTestSuiteModal
                               </span>
                             </div>
                             <p className="text-xs text-[#64748B] mt-0.5 leading-relaxed">
-                              {test.description}
+                              {test.details}
                             </p>
                           </div>
                         </div>
@@ -299,7 +299,7 @@ export const ClinicalSafetyTestSuiteModal: React.FC<ClinicalSafetyTestSuiteModal
                           <div className="text-[10px] text-slate-400 font-bold uppercase tracking-wider mb-1">
                             Validated Assertion Payload
                           </div>
-                          <pre>{JSON.stringify(test.details, null, 2)}</pre>
+                          <pre className="whitespace-pre-wrap">{test.details}</pre>
                         </div>
                       )}
                     </div>
