@@ -18,6 +18,7 @@ export const FeedbackModal: React.FC<FeedbackModalProps> = ({
   const [rating, setRating] = useState(5);
   const [feedback, setFeedback] = useState('');
   const [isSubmitting, setIsSubmitting] = useState(false);
+  const [error, setError] = useState<string | null>(null);
 
   if (!isOpen || !appointment) return null;
 
@@ -28,8 +29,8 @@ export const FeedbackModal: React.FC<FeedbackModalProps> = ({
       await onSubmitFeedback(appointment.id, rating, feedback);
       setIsSubmitting(false);
       onClose();
-    } catch (err) {
-      console.error(err);
+    } catch (err: any) {
+      setError(err?.message || 'Could not submit feedback.');
       setIsSubmitting(false);
     }
   };
@@ -95,6 +96,7 @@ export const FeedbackModal: React.FC<FeedbackModalProps> = ({
             />
           </div>
 
+          {error && <div className="p-3 rounded-lg bg-rose-50 border border-rose-200 text-xs text-[#DC2626]">{error}</div>}
           <div className="flex items-center justify-end gap-2 pt-2 border-t border-slate-100">
             <button
               type="button"

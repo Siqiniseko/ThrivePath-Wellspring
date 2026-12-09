@@ -6,3 +6,8 @@ coverage/
 *.log
 .env*
 !.env.example
+
+# Runtime data written by the server
+data/runtime_db.json
+data/runtime_db.json.tmp
+__pycache__/

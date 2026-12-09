@@ -1,0 +1,663 @@
+{
+  "model_name": "ThrivePath Student Stress-Level Classifier",
+  "model_version": "2.0.0",
+  "algorithm": "Multinomial logistic regression (scikit-learn) with standardised features",
+  "trained_at": "2026-12-08T17:31:09+00:00",
+  "dataset": {
+    "name": "University Student Stress Dataset (Paul et al., Mendeley Data, 2025)",
+    "doi": "10.17632/rc5htd5dfr.1",
+    "file": "data/university_student_stress_dataset.csv",
+    "population_note": "Undergraduate students in Bangladesh. Used for model development and technical evaluation only; not representative of South African students. Local validation is required before real-world deployment.",
+    "total_samples": 3000,
+    "train_samples": 2400,
+    "test_samples": 600,
+    "split": "Stratified 80% train / 20% test (random_state=42)",
+    "class_distribution": {
+      "Low": 1618,
+      "Moderate": 1186,
+      "High": 196
+    },
+    "quality_report": {
+      "rows": 3000,
+      "columns": 14,
+      "missing_values": 0,
+      "duplicate_rows": 0,
+      "duplicate_student_ids": 0,
+      "invalid_entries": {
+        "Study_Hours_Per_Day": 0,
+        "Class_Attendance_Percent": 0,
+        "Exam_Frequency": 0,
+        "Assignment_Load": 0,
+        "Sleep_Hours_Per_Night": 0,
+        "Screen_Time_Hours_Per_Day": 0,
+        "Social_Media_Hours_Per_Day": 0,
+        "Family_Support": 0,
+        "Peer_Pressure": 0,
+        "Anxiety_Level": 0,
+        "Physical_Exercise": 0,
+        "Stress_Level": 0
+      }
+    },
+    "excluded_columns": {
+      "Student_ID": "identifier, not a predictor",
+      "Stress_Score": "the label was derived from it; including it would leak the target"
+    }
+  },
+  "classes": [
+    "Low",
+    "Moderate",
+    "High"
+  ],
+  "class_display_names": {
+    "Low": "Low",
+    "Moderate": "Medium",
+    "High": "High"
+  },
+  "features": [
+    "studyHours",
+    "classAttendance",
+    "examFrequency",
+    "assignmentLoad",
+    "sleepHours",
+    "physicalExercise",
+    "screenTime",
+    "socialMediaUse",
+    "familySupport",
+    "peerPressure",
+    "anxietyLevel"
+  ],
+  "feature_columns": [
+    "Study_Hours_Per_Day",
+    "Class_Attendance_Percent",
+    "Exam_Frequency",
+    "Assignment_Load",
+    "Sleep_Hours_Per_Night",
+    "Physical_Exercise",
+    "Screen_Time_Hours_Per_Day",
+    "Social_Media_Hours_Per_Day",
+    "Family_Support",
+    "Peer_Pressure",
+    "Anxiety_Level"
+  ],
+  "feature_stats": {
+    "studyHours": {
+      "column": "Study_Hours_Per_Day",
+      "min": 1.0,
+      "max": 11.9,
+      "mean": 6.443,
+      "std": 1.794
+    },
+    "classAttendance": {
+      "column": "Class_Attendance_Percent",
+      "min": 45.0,
+      "max": 100.0,
+      "mean": 81.527,
+      "std": 11.311
+    },
+    "examFrequency": {
+      "column": "Exam_Frequency",
+      "min": 1.0,
+      "max": 9.0,
+      "mean": 4.476,
+      "std": 1.896
+    },
+    "assignmentLoad": {
+      "column": "Assignment_Load",
+      "min": 1.0,
+      "max": 9.0,
+      "mean": 4.961,
+      "std": 1.963
+    },
+    "sleepHours": {
+      "column": "Sleep_Hours_Per_Night",
+      "min": 3.5,
+      "max": 10.0,
+      "mean": 6.406,
+      "std": 1.29
+    },
+    "physicalExercise": {
+      "column": "Physical_Exercise",
+      "min": 0.0,
+      "max": 1.0,
+      "mean": 0.555,
+      "std": 0.497
+    },
+    "screenTime": {
+      "column": "Screen_Time_Hours_Per_Day",
+      "min": 1.5,
+      "max": 12.9,
+      "mean": 6.291,
+      "std": 2.057
+    },
+    "socialMediaUse": {
+      "column": "Social_Media_Hours_Per_Day",
+      "min": 0.5,
+      "max": 9.0,
+      "mean": 3.816,
+      "std": 1.552
+    },
+    "familySupport": {
+      "column": "Family_Support",
+      "min": 1.0,
+      "max": 9.0,
+      "mean": 5.058,
+      "std": 1.973
+    },
+    "peerPressure": {
+      "column": "Peer_Pressure",
+      "min": 1.0,
+      "max": 9.0,
+      "mean": 4.537,
+      "std": 1.946
+    },
+    "anxietyLevel": {
+      "column": "Anxiety_Level",
+      "min": 1.0,
+      "max": 9.0,
+      "mean": 4.696,
+      "std": 1.905
+    }
+  },
+  "scaler": {
+    "mean": [
+      6.44791667,
+      81.55591667,
+      4.46833333,
+      4.95583333,
+      6.38941667,
+      0.55708333,
+      6.29395833,
+      3.8095,
+      5.08083333,
+      4.53291667,
+      4.6975
+    ],
+    "scale": [
+      1.76478393,
+      11.28173553,
+      1.91132517,
+      1.97856412,
+      1.29680556,
+      0.49673081,
+      2.05991529,
+      1.55784619,
+      1.97698406,
+      1.94029632,
+      1.89938422
+    ]
+  },
+  "coefficients": [
+    [
+      -0.00791121,
+      1.01872295,
+      -3.30063121,
+      -3.15782662,
+      2.19583049,
+      1.04892858,
+      -4.20485359,
+      -1.47403209,
+      4.16152571,
+      -2.04116285,
+      -3.70523048
+    ],
+    [
+      0.03335304,
+      0.03573816,
+      0.14089194,
+      0.2572989,
+      -0.16507312,
+      0.01724475,
+      0.11828116,
+      0.05746737,
+      -0.22291686,
+      0.06786576,
+      0.25400455
+    ],
+    [
+      -0.02544183,
+      -1.05446111,
+      3.15973927,
+      2.90052771,
+      -2.03075737,
+      -1.06617333,
+      4.08657243,
+      1.41656472,
+      -3.93860885,
+      1.97329709,
+      3.45122594
+    ]
+  ],
+  "intercepts": [
+    4.86133147,
+    3.84611467,
+    -8.70744613
+  ],
+  "hyperparameters": {
+    "C": 10,
+    "class_weight": null
+  },
+  "cv_best_macro_f1": 0.8885,
+  "model_comparison": [
+    {
+      "model": "Logistic Regression (multinomial)",
+      "cv_accuracy": 0.9183,
+      "cv_macro_f1": 0.8849
+    },
+    {
+      "model": "Support Vector Machine (RBF)",
+      "cv_accuracy": 0.8921,
+      "cv_macro_f1": 0.8346
+    },
+    {
+      "model": "Gradient Boosting",
+      "cv_accuracy": 0.8346,
+      "cv_macro_f1": 0.7166
+    },
+    {
+      "model": "Random Forest",
+      "cv_accuracy": 0.8233,
+      "cv_macro_f1": 0.6415
+    },
+    {
+      "model": "Decision Tree",
+      "cv_accuracy": 0.7037,
+      "cv_macro_f1": 0.5941
+    }
+  ],
+  "evaluation": {
+    "test": {
+      "accuracy": 0.9083,
+      "macro_precision": 0.8574,
+      "macro_recall": 0.8719,
+      "macro_f1": 0.8643,
+      "weighted_f1": 0.9085,
+      "per_class": {
+        "Low": {
+          "precision": 0.9417,
+          "recall": 0.9475,
+          "f1": 0.9446,
+          "support": 324
+        },
+        "Moderate": {
+          "precision": 0.8922,
+          "recall": 0.8734,
+          "f1": 0.8827,
+          "support": 237
+        },
+        "High": {
+          "precision": 0.7381,
+          "recall": 0.7949,
+          "f1": 0.7654,
+          "support": 39
+        }
+      },
+      "confusion_matrix": {
+        "labels": [
+          "Low",
+          "Moderate",
+          "High"
+        ],
+        "matrix": [
+          [
+            307,
+            17,
+            0
+          ],
+          [
+            19,
+            207,
+            11
+          ],
+          [
+            0,
+            8,
+            31
+          ]
+        ]
+      }
+    },
+    "train": {
+      "accuracy": 0.9242,
+      "macro_f1": 0.8981
+    }
+  },
+  "feature_importance": [
+    {
+      "feature": "screenTime",
+      "column": "Screen_Time_Hours_Per_Day",
+      "importance": 2.8032,
+      "high_vs_low_weight": 8.2914,
+      "direction": "raises stress"
+    },
+    {
+      "feature": "familySupport",
+      "column": "Family_Support",
+      "importance": 2.7744,
+      "high_vs_low_weight": -8.1001,
+      "direction": "protective"
+    },
+    {
+      "feature": "anxietyLevel",
+      "column": "Anxiety_Level",
+      "importance": 2.4702,
+      "high_vs_low_weight": 7.1565,
+      "direction": "raises stress"
+    },
+    {
+      "feature": "examFrequency",
+      "column": "Exam_Frequency",
+      "importance": 2.2004,
+      "high_vs_low_weight": 6.4604,
+      "direction": "raises stress"
+    },
+    {
+      "feature": "assignmentLoad",
+      "column": "Assignment_Load",
+      "importance": 2.1052,
+      "high_vs_low_weight": 6.0584,
+      "direction": "raises stress"
+    },
+    {
+      "feature": "sleepHours",
+      "column": "Sleep_Hours_Per_Night",
+      "importance": 1.4639,
+      "high_vs_low_weight": -4.2266,
+      "direction": "protective"
+    },
+    {
+      "feature": "peerPressure",
+      "column": "Peer_Pressure",
+      "importance": 1.3608,
+      "high_vs_low_weight": 4.0145,
+      "direction": "raises stress"
+    },
+    {
+      "feature": "socialMediaUse",
+      "column": "Social_Media_Hours_Per_Day",
+      "importance": 0.9827,
+      "high_vs_low_weight": 2.8906,
+      "direction": "raises stress"
+    },
+    {
+      "feature": "physicalExercise",
+      "column": "Physical_Exercise",
+      "importance": 0.7108,
+      "high_vs_low_weight": -2.1151,
+      "direction": "protective"
+    },
+    {
+      "feature": "classAttendance",
+      "column": "Class_Attendance_Percent",
+      "importance": 0.703,
+      "high_vs_low_weight": -2.0732,
+      "direction": "protective"
+    },
+    {
+      "feature": "studyHours",
+      "column": "Study_Hours_Per_Day",
+      "importance": 0.0222,
+      "high_vs_low_weight": -0.0175,
+      "direction": "protective"
+    }
+  ],
+  "golden_vectors": [
+    {
+      "input": {
+        "studyHours": 6.7,
+        "classAttendance": 67.5,
+        "examFrequency": 3.0,
+        "assignmentLoad": 4.0,
+        "sleepHours": 7.3,
+        "physicalExercise": 0.0,
+        "screenTime": 7.0,
+        "socialMediaUse": 3.0,
+        "familySupport": 7.0,
+        "peerPressure": 5.0,
+        "anxietyLevel": 6.0
+      },
+      "expected_class": "Low",
+      "expected_probabilities": [
+        0.992801,
+        0.007199,
+        0.0
+      ]
+    },
+    {
+      "input": {
+        "studyHours": 3.9,
+        "classAttendance": 88.6,
+        "examFrequency": 5.0,
+        "assignmentLoad": 7.0,
+        "sleepHours": 6.3,
+        "physicalExercise": 0.0,
+        "screenTime": 6.1,
+        "socialMediaUse": 1.4,
+        "familySupport": 6.0,
+        "peerPressure": 7.0,
+        "anxietyLevel": 2.0
+      },
+      "expected_class": "Low",
+      "expected_probabilities": [
+        0.974384,
+        0.025616,
+        0.0
+      ]
+    },
+    {
+      "input": {
+        "studyHours": 7.4,
+        "classAttendance": 90.2,
+        "examFrequency": 2.0,
+        "assignmentLoad": 6.0,
+        "sleepHours": 5.5,
+        "physicalExercise": 0.0,
+        "screenTime": 7.4,
+        "socialMediaUse": 4.9,
+        "familySupport": 6.0,
+        "peerPressure": 1.0,
+        "anxietyLevel": 4.0
+      },
+      "expected_class": "Low",
+      "expected_probabilities": [
+        0.996133,
+        0.003867,
+        0.0
+      ]
+    },
+    {
+      "input": {
+        "studyHours": 4.4,
+        "classAttendance": 79.8,
+        "examFrequency": 6.0,
+        "assignmentLoad": 4.0,
+        "sleepHours": 8.2,
+        "physicalExercise": 1.0,
+        "screenTime": 1.8,
+        "socialMediaUse": 3.3,
+        "familySupport": 8.0,
+        "peerPressure": 5.0,
+        "anxietyLevel": 4.0
+      },
+      "expected_class": "Low",
+      "expected_probabilities": [
+        1.0,
+        0.0,
+        0.0
+      ]
+    },
+    {
+      "input": {
+        "studyHours": 5.3,
+        "classAttendance": 72.1,
+        "examFrequency": 4.0,
+        "assignmentLoad": 5.0,
+        "sleepHours": 9.3,
+        "physicalExercise": 0.0,
+        "screenTime": 5.5,
+        "socialMediaUse": 5.7,
+        "familySupport": 3.0,
+        "peerPressure": 5.0,
+        "anxietyLevel": 3.0
+      },
+      "expected_class": "Low",
+      "expected_probabilities": [
+        0.966129,
+        0.033871,
+        0.0
+      ]
+    },
+    {
+      "input": {
+        "studyHours": 11.4,
+        "classAttendance": 83.7,
+        "examFrequency": 4.0,
+        "assignmentLoad": 1.0,
+        "sleepHours": 7.5,
+        "physicalExercise": 1.0,
+        "screenTime": 7.1,
+        "socialMediaUse": 3.2,
+        "familySupport": 4.0,
+        "peerPressure": 4.0,
+        "anxietyLevel": 3.0
+      },
+      "expected_class": "Low",
+      "expected_probabilities": [
+        0.999996,
+        4e-06,
+        0.0
+      ]
+    },
+    {
+      "input": {
+        "studyHours": 5.9,
+        "classAttendance": 75.2,
+        "examFrequency": 6.0,
+        "assignmentLoad": 3.0,
+        "sleepHours": 8.1,
+        "physicalExercise": 1.0,
+        "screenTime": 4.4,
+        "socialMediaUse": 4.7,
+        "familySupport": 6.0,
+        "peerPressure": 5.0,
+        "anxietyLevel": 5.0
+      },
+      "expected_class": "Low",
+      "expected_probabilities": [
+        0.999891,
+        0.000109,
+        0.0
+      ]
+    },
+    {
+      "input": {
+        "studyHours": 5.4,
+        "classAttendance": 90.6,
+        "examFrequency": 3.0,
+        "assignmentLoad": 6.0,
+        "sleepHours": 6.1,
+        "physicalExercise": 0.0,
+        "screenTime": 5.5,
+        "socialMediaUse": 3.0,
+        "familySupport": 7.0,
+        "peerPressure": 4.0,
+        "anxietyLevel": 7.0
+      },
+      "expected_class": "Low",
+      "expected_probabilities": [
+        0.970212,
+        0.029788,
+        0.0
+      ]
+    },
+    {
+      "input": {
+        "studyHours": 5.2,
+        "classAttendance": 86.2,
+        "examFrequency": 5.0,
+        "assignmentLoad": 7.0,
+        "sleepHours": 7.2,
+        "physicalExercise": 1.0,
+        "screenTime": 4.7,
+        "socialMediaUse": 1.7,
+        "familySupport": 5.0,
+        "peerPressure": 5.0,
+        "anxietyLevel": 4.0
+      },
+      "expected_class": "Low",
+      "expected_probabilities": [
+        0.996108,
+        0.003892,
+        0.0
+      ]
+    },
+    {
+      "input": {
+        "studyHours": 8.7,
+        "classAttendance": 87.8,
+        "examFrequency": 5.0,
+        "assignmentLoad": 7.0,
+        "sleepHours": 5.6,
+        "physicalExercise": 0.0,
+        "screenTime": 4.2,
+        "socialMediaUse": 3.9,
+        "familySupport": 1.0,
+        "peerPressure": 5.0,
+        "anxietyLevel": 1.0
+      },
+      "expected_class": "Moderate",
+      "expected_probabilities": [
+        0.042358,
+        0.957559,
+        8.2e-05
+      ]
+    },
+    {
+      "input": {
+        "studyHours": 8.6,
+        "classAttendance": 100.0,
+        "examFrequency": 3.0,
+        "assignmentLoad": 1.0,
+        "sleepHours": 3.5,
+        "physicalExercise": 0.0,
+        "screenTime": 2.9,
+        "socialMediaUse": 3.0,
+        "familySupport": 5.0,
+        "peerPressure": 5.0,
+        "anxietyLevel": 6.0
+      },
+      "expected_class": "Low",
+      "expected_probabilities": [
+        0.999961,
+        3.9e-05,
+        0.0
+      ]
+    },
+    {
+      "input": {
+        "studyHours": 5.8,
+        "classAttendance": 52.0,
+        "examFrequency": 6.0,
+        "assignmentLoad": 6.0,
+        "sleepHours": 5.7,
+        "physicalExercise": 0.0,
+        "screenTime": 8.6,
+        "socialMediaUse": 2.2,
+        "familySupport": 4.0,
+        "peerPressure": 4.0,
+        "anxietyLevel": 6.0
+      },
+      "expected_class": "High",
+      "expected_probabilities": [
+        0.0,
+        0.043773,
+        0.956227
+      ]
+    }
+  ],
+  "limitations": [
+    "Trained on a Bangladeshi undergraduate sample; performance on South African students is unknown.",
+    "Labels are survey-derived stress categories, not clinical assessments.",
+    "The model can produce false positives and false negatives.",
+    "The result is a screening indicator only; it is not a diagnosis and does not predict suicidal behaviour."
+  ]
+}

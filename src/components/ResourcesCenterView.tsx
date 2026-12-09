@@ -81,7 +81,7 @@ const RESOURCES: ResourceItem[] = [
     id: 'res_emergency_1',
     category: 'Emergency Support',
     title: '24/7 Crisis & Trauma Helpline',
-    description: 'Immediate, confidential crisis support with licensed trauma specialists (SADAG 0800 567 567).',
+    description: 'Free, confidential 24-hour support from SADAG (0800 567 567).',
     actionText: 'View helplines →',
     icon: PhoneCall,
     actionType: 'crisis',

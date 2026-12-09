@@ -41,7 +41,7 @@ export const CrisisModal: React.FC<CrisisModalProps> = ({ isOpen, onClose }) => 
           <div className="p-4 rounded-xl bg-slate-50 border border-slate-200 flex items-start justify-between gap-3">
             <div className="space-y-0.5">
               <div className="text-sm font-bold text-[#172033]">
-                SADAG Student Crisis Line
+                SADAG Suicide Crisis Line
               </div>
               <div className="text-xs text-[#64748B]">
                 South African Depression & Anxiety Group · Toll-free 24/7
@@ -62,17 +62,17 @@ export const CrisisModal: React.FC<CrisisModalProps> = ({ isOpen, onClose }) => 
           <div className="p-4 rounded-xl bg-slate-50 border border-slate-200 flex items-start justify-between gap-3">
             <div className="space-y-0.5">
               <div className="text-sm font-bold text-[#172033]">
-                Campus Protection Services (CPS)
+                Emergency services (police)
               </div>
               <div className="text-xs text-[#64748B]">
-                Immediate on-campus safety & emergency medical response
+                If you or someone else is in immediate danger. Ambulance: 10177. Also contact your campus security.
               </div>
               <div className="text-sm font-mono font-bold text-[#173B57] pt-1">
-                +27 11 717 4444 (24h)
+                10111 (24h)
               </div>
             </div>
             <a
-              href="tel:+27117174444"
+              href="tel:10111"
               className="px-3.5 py-2 text-xs font-semibold bg-[#173B57] text-white rounded-xl hover:bg-slate-800 transition-colors flex items-center gap-1.5 shrink-0"
             >
               <PhoneCall className="w-3.5 h-3.5" />

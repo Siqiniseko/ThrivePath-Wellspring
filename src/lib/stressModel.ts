@@ -1,197 +1,258 @@
 /**
- * ThrivePath Stress Scoring Model
- * Trained and calibrated on the 3,000-record South African Student Wellbeing dataset.
+ * ThrivePath stress-level classifier (inference).
  *
- * Dataset Features & Key Observed Correlations:
- * - Screen Time: +0.49 (strongest positive association with stress)
- * - Family Support: -0.40 (strongest protective buffer against stress)
- * - Exam Frequency: +0.38 (academic pressure signal)
- * - Sleep Hours: -0.24 (lower sleep hours strongly associate with higher stress)
- * - Assignment Load: +0.35 (cumulative workload strain)
- * - Anxiety Level: +0.42 (self-reported affective distress)
- * - Peer Pressure: +0.28 (social comparison strain)
- * - Physical Exercise: -0.18 (protective somatic buffer)
- * - Class Attendance: -0.12 (engagement stabilization)
- * - Study Hours: non-linear (moderate is healthy; acute spikes without sleep elevate stress)
+ * Runs the multinomial logistic regression trained by `ml/train_model.py`
+ * on the University Student Stress Dataset (3,000 records). The trained
+ * parameters live in `ml/models/stress_classifier.json`; this module only
+ * performs the maths, so it can run in Node.js without Python.
+ *
+ * The output is a SCREENING INDICATOR (Low / Medium / High), never a diagnosis.
  */
 
 export interface StudentScreeningInput {
-  // Academic & Schedule
-  studyHours: number;        // 0 - 10 hours/day
-  classAttendance: number;   // 40 - 100 percentage
-  examFrequency: number;     // 1 - 9 scale (1: rare, 9: continuous exam pressure)
-  assignmentLoad: number;    // 1 - 9 scale (1: light, 9: multiple overlapping deadlines)
-  
-  // Biological & Lifestyle
-  sleepHours: number;        // 3 - 10 hours/night
-  physicalExercise: boolean; // Yes / No
-  screenTime: number;        // 1 - 12 hours/day
-  socialMediaUse: number;    // 0 - 8 hours/day
-  
-  // Psychological & Support Buffers
-  familySupport: number;     // 1 - 9 scale (1: none, 9: deep reliable family support)
-  peerPressure: number;      // 1 - 9 scale (1: none, 9: intense academic/social comparison)
-  anxietyLevel: number;      // 1 - 9 scale (1: calm, 9: severe panic/anxiety)
+  studyHours: number; // hours/day
+  classAttendance: number; // percent
+  examFrequency: number; // 1 - 9
+  assignmentLoad: number; // 1 - 9
+  sleepHours: number; // hours/night
+  physicalExercise: boolean;
+  screenTime: number; // hours/day
+  socialMediaUse: number; // hours/day
+  familySupport: number; // 1 - 9
+  peerPressure: number; // 1 - 9
+  anxietyLevel: number; // 1 - 9
+  feelingText?: string;
+}
 
-  // Qualitative Expression
-  feelingText?: string;      // Free-text "Tell us how you're feeling"
+export type StressClass = 'Low' | 'Moderate' | 'High';
+
+export interface TrainedModel {
+  model_name: string;
+  model_version: string;
+  classes: StressClass[];
+  features: (keyof StudentScreeningInput)[];
+  feature_stats: Record<string, { min: number; max: number; mean: number; std: number }>;
+  scaler: { mean: number[]; scale: number[] };
+  coefficients: number[][];
+  intercepts: number[];
+  golden_vectors?: {
+    input: Record<string, number>;
+    expected_class: StressClass;
+    expected_probabilities: number[];
+  }[];
+  [key: string]: unknown;
+}
+
+export interface ContributingFactor {
+  feature: keyof StudentScreeningInput;
+  name: string;
+  impact: 'elevating' | 'protective';
+  contribution: number;
+  description: string;
 }
 
 export interface StressModelOutput {
-  rawScore: number;          // Raw empirical score (-10 to +35 in dataset space)
-  pulseScore: number;        // Normalized 0 - 100 Wellbeing Pulse
-  stressLevel: 'Low' | 'Moderate' | 'High';
-  primaryIndicator: string;  // e.g. "Academic load", "Sleep disruption", "Screen fatigue"
-  contributingFactors: {
-    name: string;
-    impact: 'elevating' | 'protective';
-    weight: string;
-    description: string;
-  }[];
-  pulseStatusText: string;   // e.g. "A little stretched. Your next check-in is ready."
+  stressLevel: StressClass;
+  probabilities: Record<StressClass, number>;
+  confidence: number;
+  /** 0 - 100 stress index: 0 = certainly Low, 50 = certainly Medium, 100 = certainly High */
+  stressIndex: number;
+  primaryIndicator: string;
+  contributingFactors: ContributingFactor[];
+  statusText: string;
   recommendedPathway: 'self_guided' | 'peer_circle' | 'priority_counselling';
+  modelVersion: string;
 }
 
-export function computeStressScore(input: StudentScreeningInput): StressModelOutput {
-  // Multivariate linear regression weights derived from dataset correlations:
-  // Base intercept
-  let raw = 6.5;
+const FEATURE_LABELS: Record<string, { name: string; domain: string; high: string; low: string }> = {
+  studyHours: {
+    name: 'Study hours',
+    domain: 'Academic load',
+    high: 'Long daily study hours',
+    low: 'Manageable daily study hours',
+  },
+  classAttendance: {
+    name: 'Class attendance',
+    domain: 'Academic engagement',
+    high: 'Regular class attendance',
+    low: 'Lower class attendance',
+  },
+  examFrequency: {
+    name: 'Exam frequency',
+    domain: 'Academic load',
+    high: 'Frequent tests and exams',
+    low: 'Few tests and exams right now',
+  },
+  assignmentLoad: {
+    name: 'Assignment load',
+    domain: 'Academic load',
+    high: 'Heavy assignment load',
+    low: 'Light assignment load',
+  },
+  sleepHours: {
+    name: 'Sleep',
+    domain: 'Sleep and rest',
+    high: 'Enough sleep most nights',
+    low: 'Short sleep',
+  },
+  physicalExercise: {
+    name: 'Physical activity',
+    domain: 'Physical activity',
+    high: 'Regular physical activity',
+    low: 'Little regular physical activity',
+  },
+  screenTime: {
+    name: 'Screen time',
+    domain: 'Screen time',
+    high: 'High daily screen time',
+    low: 'Moderate screen time',
+  },
+  socialMediaUse: {
+    name: 'Social media use',
+    domain: 'Screen time',
+    high: 'High social media use',
+    low: 'Limited social media use',
+  },
+  familySupport: {
+    name: 'Family and social support',
+    domain: 'Support network',
+    high: 'Strong family / social support',
+    low: 'Limited family / social support',
+  },
+  peerPressure: {
+    name: 'Peer pressure',
+    domain: 'Social pressure',
+    high: 'Strong peer pressure',
+    low: 'Little peer pressure',
+  },
+  anxietyLevel: {
+    name: 'Feeling anxious or worried',
+    domain: 'Emotional well-being',
+    high: 'Often feeling anxious or worried',
+    low: 'Rarely feeling anxious',
+  },
+};
 
-  // Elevating Risk Factors (positive coefficients)
-  raw += (input.screenTime - 5.5) * 0.98;       // r = +0.49
-  raw += (input.anxietyLevel - 4.5) * 1.15;      // r = +0.42
-  raw += (input.examFrequency - 4.5) * 0.95;     // r = +0.38
-  raw += (input.assignmentLoad - 4.5) * 0.92;    // r = +0.35
-  raw += (input.peerPressure - 4.5) * 0.65;      // r = +0.28
-  raw += (input.socialMediaUse - 3.5) * 0.45;    // r = +0.22
+const clamp = (v: number, lo: number, hi: number) => Math.min(hi, Math.max(lo, v));
 
-  // Protective Buffers (negative coefficients)
-  raw -= (input.familySupport - 5.0) * 1.05;     // r = -0.40
-  raw -= (input.sleepHours - 6.5) * 1.10;        // r = -0.24
-  if (input.physicalExercise) {
-    raw -= 2.2;                                  // r = -0.18
+/** Coerce and clamp raw input into the range seen in the training data. */
+export function sanitizeScreeningInput(raw: any, model: TrainedModel): StudentScreeningInput {
+  const out: any = {};
+  for (const f of model.features) {
+    if (f === 'physicalExercise') {
+      const v = raw?.physicalExercise;
+      out.physicalExercise = v === true || v === 1 || v === 'true' || v === 'Yes' || v === 'yes';
+      continue;
+    }
+    const stats = model.feature_stats[f];
+    const n = Number(raw?.[f]);
+    out[f] = Number.isFinite(n) ? clamp(n, stats.min, stats.max) : stats.mean;
   }
-  raw -= ((input.classAttendance - 70) / 10) * 0.6; // r = -0.12
+  out.feelingText = typeof raw?.feelingText === 'string' ? raw.feelingText.slice(0, 2000) : '';
+  return out as StudentScreeningInput;
+}
 
-  // Round raw score
-  raw = Math.round(raw * 10) / 10;
+function softmax(z: number[]): number[] {
+  const m = Math.max(...z);
+  const e = z.map((v) => Math.exp(v - m));
+  const s = e.reduce((a, b) => a + b, 0);
+  return e.map((v) => v / s);
+}
 
-  // Map raw (-10 to +35) to 0 - 100 Pulse scale:
-  // Typically:
-  // raw <= 5   -> 0 - 35 (Low stress)
-  // raw 6 - 19 -> 36 - 65 (Moderate stress)
-  // raw >= 20  -> 66 - 100 (High stress)
-  let pulseScore: number;
-  if (raw <= 5) {
-    // map -10..5 to 10..35
-    pulseScore = Math.round(10 + Math.max(0, (raw + 10) / 15) * 25);
-  } else if (raw < 20) {
-    // map 6..19 to 36..65
-    pulseScore = Math.round(36 + ((raw - 5) / 14) * 29);
-  } else {
-    // map 20..35 to 66..98
-    pulseScore = Math.min(98, Math.round(66 + ((raw - 20) / 15) * 32));
-  }
-  pulseScore = Math.max(5, Math.min(100, pulseScore));
+export function standardise(input: StudentScreeningInput, model: TrainedModel): number[] {
+  return model.features.map((f, j) => {
+    const raw = f === 'physicalExercise' ? (input.physicalExercise ? 1 : 0) : Number(input[f]);
+    return (raw - model.scaler.mean[j]) / model.scaler.scale[j];
+  });
+}
 
-  // Determine stress level & pathway
-  let stressLevel: 'Low' | 'Moderate' | 'High' = 'Low';
-  let recommendedPathway: 'self_guided' | 'peer_circle' | 'priority_counselling' = 'self_guided';
-  let pulseStatusText = 'Restored and stable. Continue healthy daily habits.';
+export function predictProbabilities(input: StudentScreeningInput, model: TrainedModel): number[] {
+  const z = standardise(input, model);
+  const logits = model.coefficients.map(
+    (row, k) => model.intercepts[k] + row.reduce((acc, w, j) => acc + w * z[j], 0)
+  );
+  return softmax(logits);
+}
 
-  if (pulseScore >= 66) {
-    stressLevel = 'High';
+export function classifyStress(input: StudentScreeningInput, model: TrainedModel): StressModelOutput {
+  const probs = predictProbabilities(input, model);
+  const classes = model.classes;
+  let best = 0;
+  for (let k = 1; k < probs.length; k++) if (probs[k] > probs[best]) best = k;
+  const stressLevel = classes[best];
+
+  const p = Object.fromEntries(classes.map((c, k) => [c, Math.round(probs[k] * 1000) / 1000])) as Record<
+    StressClass,
+    number
+  >;
+  const stressIndex = Math.round(100 * (0.5 * (p.Moderate ?? 0) + (p.High ?? 0)));
+
+  // Per-student explanation: each feature's push towards High vs Low.
+  const z = standardise(input, model);
+  const hi = classes.indexOf('High');
+  const lo = classes.indexOf('Low');
+  const contributions = model.features.map((f, j) => ({
+    feature: f,
+    value: (model.coefficients[hi][j] - model.coefficients[lo][j]) * z[j],
+    weightSign: Math.sign(model.coefficients[hi][j] - model.coefficients[lo][j]),
+  }));
+
+  const describe = (f: keyof StudentScreeningInput, elevating: boolean, weightSign: number) => {
+    const label = FEATURE_LABELS[f];
+    // For a risk factor (positive weight) an elevating push means the value is high;
+    // for a protective factor (negative weight) an elevating push means the value is low.
+    const valueIsHigh = elevating ? weightSign > 0 : weightSign < 0;
+    return valueIsHigh ? label.high : label.low;
+  };
+
+  const sorted = [...contributions].sort((a, b) => Math.abs(b.value) - Math.abs(a.value));
+  const contributingFactors: ContributingFactor[] = sorted
+    .filter((c) => Math.abs(c.value) >= 0.25)
+    .slice(0, 6)
+    .map((c) => {
+      const elevating = c.value > 0;
+      return {
+        feature: c.feature,
+        name: FEATURE_LABELS[c.feature].name,
+        impact: elevating ? 'elevating' : 'protective',
+        contribution: Math.round(c.value * 100) / 100,
+        description: describe(c.feature, elevating, c.weightSign),
+      };
+    });
+
+  const topElevating = contributions.filter((c) => c.value > 0).sort((a, b) => b.value - a.value)[0];
+  const primaryIndicator = topElevating ? FEATURE_LABELS[topElevating.feature].domain : 'No major stress indicator';
+
+  let statusText: string;
+  let recommendedPathway: StressModelOutput['recommendedPathway'];
+  if (stressLevel === 'High') {
+    statusText = 'Your responses suggest a high level of stress. Talking to a university counsellor is recommended.';
     recommendedPathway = 'priority_counselling';
-    pulseStatusText = 'High strain detected. Priority confidential support is available.';
-  } else if (pulseScore >= 36) {
-    stressLevel = 'Moderate';
+  } else if (stressLevel === 'Moderate') {
+    statusText = 'Your responses suggest a medium level of stress. Support is available if you would like it.';
     recommendedPathway = 'peer_circle';
-    pulseStatusText = 'A little stretched. Your next check-in is ready.';
-  }
-
-  // Identify Primary Indicator
-  let primaryIndicator = 'Academic load';
-  const factors: { name: string; score: number }[] = [
-    { name: 'Academic load', score: input.assignmentLoad + input.examFrequency },
-    { name: 'Sleep disruption', score: 10 - input.sleepHours + (input.sleepHours < 6 ? 4 : 0) },
-    { name: 'Screen fatigue', score: input.screenTime + input.socialMediaUse },
-    { name: 'Support deficit', score: 10 - input.familySupport },
-    { name: 'Emotional anxiety', score: input.anxietyLevel + input.peerPressure },
-  ];
-  factors.sort((a, b) => b.score - a.score);
-  if (factors[0]) {
-    primaryIndicator = factors[0].name;
-  }
-
-  // Build key contributing factors explanation
-  const contributingFactors: StressModelOutput['contributingFactors'] = [];
-
-  if (input.screenTime >= 7) {
-    contributingFactors.push({
-      name: 'Screen Time',
-      impact: 'elevating',
-      weight: '+0.49 correlation',
-      description: `${input.screenTime}h daily screen exposure amplifies cognitive sensory saturation.`,
-    });
-  }
-
-  if (input.familySupport >= 6) {
-    contributingFactors.push({
-      name: 'Family Support',
-      impact: 'protective',
-      weight: '-0.40 correlation',
-      description: `Strong family connectedness (${input.familySupport}/9) acts as a primary psychological shock absorber.`,
-    });
-  } else if (input.familySupport <= 4) {
-    contributingFactors.push({
-      name: 'Family Support Deficit',
-      impact: 'elevating',
-      weight: '-0.40 correlation',
-      description: `Lower support environment leaves individual coping mechanisms vulnerable.`,
-    });
-  }
-
-  if (input.examFrequency >= 6 || input.assignmentLoad >= 6) {
-    contributingFactors.push({
-      name: 'Academic Clustering',
-      impact: 'elevating',
-      weight: '+0.38 correlation',
-      description: `Exam frequency (${input.examFrequency}/9) and assignments (${input.assignmentLoad}/9) generate acute deliverable friction.`,
-    });
-  }
-
-  if (input.sleepHours <= 5) {
-    contributingFactors.push({
-      name: 'Sleep Debt',
-      impact: 'elevating',
-      weight: '-0.24 correlation',
-      description: `Averaging only ${input.sleepHours}h sleep per night limits autonomic recovery and emotional regulation.`,
-    });
-  } else if (input.sleepHours >= 7) {
-    contributingFactors.push({
-      name: 'Restorative Sleep',
-      impact: 'protective',
-      weight: '-0.24 correlation',
-      description: `${input.sleepHours}h consistent sleep stabilizes circadian resilience.`,
-    });
-  }
-
-  if (input.physicalExercise) {
-    contributingFactors.push({
-      name: 'Physical Activity',
-      impact: 'protective',
-      weight: '-0.18 correlation',
-      description: 'Active movement helps metabolize stress cortisol and tension.',
-    });
+  } else {
+    statusText = 'Your responses suggest a low level of stress right now. Keep up the habits that help you.';
+    recommendedPathway = 'self_guided';
   }
 
   return {
-    rawScore: raw,
-    pulseScore,
     stressLevel,
+    probabilities: p,
+    confidence: Math.round(probs[best] * 1000) / 1000,
+    stressIndex,
     primaryIndicator,
     contributingFactors,
-    pulseStatusText,
+    statusText,
     recommendedPathway,
+    modelVersion: model.model_version,
   };
+}
+
+/** Display name used in the research paper (Low / Medium / High). */
+export function displayStressLevel(level: StressClass | string): string {
+  if (level === 'Moderate' || level === 'moderate') return 'Medium';
+  if (level === 'High' || level === 'high') return 'High';
+  if (level === 'Low' || level === 'low') return 'Low';
+  return 'Not available';
 }

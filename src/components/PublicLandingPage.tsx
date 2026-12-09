@@ -366,25 +366,25 @@ export const PublicLandingPage: React.FC<PublicLandingPageProps> = ({
             <div className="grid grid-cols-2 md:grid-cols-4 gap-6">
               <div>
                 <div className="text-xs font-medium text-slate-700">Screen time</div>
-                <div className="text-2xl font-extrabold text-[#0D6E57] mt-0.5 tabular-nums">+0.49</div>
+                <div className="text-2xl font-extrabold text-[#0D6E57] mt-0.5 tabular-nums">+0.46</div>
                 <div className="text-[11px] text-slate-500 mt-0.5">strongest positive association</div>
               </div>
 
               <div>
                 <div className="text-xs font-medium text-slate-700">Family support</div>
-                <div className="text-2xl font-extrabold text-[#0D6E57] mt-0.5 tabular-nums">-0.40</div>
+                <div className="text-2xl font-extrabold text-[#0D6E57] mt-0.5 tabular-nums">-0.41</div>
                 <div className="text-[11px] text-slate-500 mt-0.5">strong protective association</div>
               </div>
 
               <div>
                 <div className="text-xs font-medium text-slate-700">Exam frequency</div>
-                <div className="text-2xl font-extrabold text-[#0D6E57] mt-0.5 tabular-nums">+0.38</div>
+                <div className="text-2xl font-extrabold text-[#0D6E57] mt-0.5 tabular-nums">+0.35</div>
                 <div className="text-[11px] text-slate-500 mt-0.5">academic pressure signal</div>
               </div>
 
               <div>
                 <div className="text-xs font-medium text-slate-700">Sleep hours</div>
-                <div className="text-2xl font-extrabold text-[#0D6E57] mt-0.5 tabular-nums">-0.24</div>
+                <div className="text-2xl font-extrabold text-[#0D6E57] mt-0.5 tabular-nums">-0.25</div>
                 <div className="text-[11px] text-slate-500 mt-0.5">lower sleep, higher stress</div>
               </div>
             </div>
